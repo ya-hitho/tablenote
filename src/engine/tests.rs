@@ -338,6 +338,41 @@ fn results_take_the_format_of_what_they_total() {
 }
 
 #[test]
+fn accounting_shows_the_symbol_separately_from_the_amount() {
+    let mut s = sheet(&[
+        ("A1", "1200"),
+        ("A2", "-52.8"),
+        ("A3", "0"),
+        ("A4", "=SUM(A1:A3)"),
+    ]);
+    s.restyle(rect("A1:A3"), |st| st.format = Format::Accounting);
+    let c = calc(&s);
+    let m = crate::money::Money::system();
+    assert_eq!(c.display(&s, pos("A1")), m.accounting_text(1200.0, 2));
+    assert_eq!(c.display(&s, pos("A2")), m.accounting_text(-52.8, 2));
+    assert_eq!(c.display(&s, pos("A3")), m.accounting_text(0.0, 2));
+    assert_eq!(c.display(&s, pos("A4")), m.accounting_text(1147.2, 2));
+}
+
+#[test]
+fn custom_row_heights_follow_inserted_and_deleted_rows() {
+    let mut s = Sheet::default();
+    s.set_row_height(2, 50.0);
+    s.splice(Splice {
+        cols: false,
+        at: 1,
+        count: 2,
+    });
+    assert_eq!(s.row_height(4), 50.0);
+    s.splice(Splice {
+        cols: false,
+        at: 0,
+        count: -2,
+    });
+    assert_eq!(s.row_height(2), 50.0);
+}
+
+#[test]
 fn circular_formulas_say_so_and_others_still_compute() {
     let s = sheet(&[
         ("A1", "=B1"),

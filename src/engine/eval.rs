@@ -135,8 +135,16 @@ impl Env<'_> {
 
     /// The format a formula's result takes from the cells it reads: a sum of dollars is dollars.
     pub fn format_of(&self, e: &Expr) -> Format {
-        use Format::{Auto, Currency, Date, Percent, Text};
+        use Format::{Accounting, Auto, Currency, Date, Percent, Text};
         let or = |a: Format, b: Format| if a == Auto { b } else { a };
+        let is_money = |f: Format| matches!(f, Currency | Accounting);
+        let money = |a: Format, b: Format| {
+            if a == Accounting || b == Accounting {
+                Accounting
+            } else {
+                Currency
+            }
+        };
         match e {
             Expr::Ref(r) => self.range_format(r.rect()),
             Expr::Neg(a) | Expr::Plus(a) => self.format_of(a),
@@ -146,7 +154,7 @@ impl Env<'_> {
                 match op {
                     Op::Sub if a == Date && b == Date => Auto,
                     Op::Add | Op::Sub => or(a, b),
-                    Op::Mul if a == Currency || b == Currency => Currency,
+                    Op::Mul if is_money(a) || is_money(b) => money(a, b),
                     Op::Mul if a == Percent => b,
                     Op::Mul if b == Percent => a,
                     Op::Mul => or(a, b),
@@ -174,7 +182,9 @@ impl Env<'_> {
                     "SUMIF" | "AVERAGEIF" => first(if args.len() > 2 { 2 } else { 0 }, args.len()),
                     "SUMPRODUCT" if first(0, args.len()) != Auto => {
                         let all: Vec<_> = args.iter().map(|a| self.format_of(a)).collect();
-                        if all.contains(&Currency) {
+                        if all.contains(&Accounting) {
+                            Accounting
+                        } else if all.contains(&Currency) {
                             Currency
                         } else {
                             Auto

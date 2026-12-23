@@ -73,6 +73,8 @@ pub struct Saved {
     pub modified: i64,
     header: bool,
     widths: Vec<(u32, f32)>,
+    #[serde(default)]
+    heights: Vec<(u32, f32)>,
     cells: Vec<(u32, u32, String, Style)>,
 }
 
@@ -83,6 +85,7 @@ impl Saved {
             modified: doc.modified,
             header: doc.sheet.header,
             widths: doc.sheet.widths().iter().map(|(c, w)| (*c, *w)).collect(),
+            heights: doc.sheet.heights().iter().map(|(r, h)| (*r, *h)).collect(),
             cells: doc
                 .sheet
                 .cells()
@@ -105,6 +108,9 @@ impl Saved {
         sheet.header = self.header;
         for (col, w) in self.widths {
             sheet.set_width(col, w);
+        }
+        for (row, h) in self.heights {
+            sheet.set_row_height(row, h);
         }
         for (col, row, input, style) in self.cells {
             sheet.put(

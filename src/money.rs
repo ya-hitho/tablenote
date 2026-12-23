@@ -247,6 +247,44 @@ impl Money {
 
     /// Formats `n` with this locale's symbol, grouping and decimal mark.
     pub fn format(&self, n: f64, places: usize) -> String {
+        let rounded = round_half_up(n, places as i32);
+        let digits = self.grouped_abs(rounded, places);
+        let body = match (self.suffix, self.space) {
+            (false, false) => format!("{}{}", self.symbol, digits),
+            (false, true) => format!("{} {}", self.symbol, digits),
+            (true, true) => format!("{} {}", digits, self.symbol),
+            (true, false) => format!("{}{}", digits, self.symbol),
+        };
+        if rounded < 0.0 && digits.bytes().any(|b| matches!(b, b'1'..=b'9')) {
+            format!("-{body}")
+        } else {
+            body
+        }
+    }
+
+    /// The symbol and number separately, for accounting format: the symbol stays at the left
+    /// edge of the cell, the number is right-aligned, negatives use parentheses and zero is `-`.
+    pub fn accounting_parts(&self, n: f64, places: usize) -> (&'static str, String) {
+        let rounded = round_half_up(n, places as i32);
+        if rounded == 0.0 {
+            return (self.symbol, "-".into());
+        }
+        let digits = self.grouped_abs(rounded, places);
+        let amount = if rounded < 0.0 {
+            format!("({digits})")
+        } else {
+            digits
+        };
+        (self.symbol, amount)
+    }
+
+    /// Accounting format as plain text, for reads, summaries and the formula bar.
+    pub fn accounting_text(&self, n: f64, places: usize) -> String {
+        let (symbol, amount) = self.accounting_parts(n, places);
+        format!("{symbol} {amount}")
+    }
+
+    fn grouped_abs(&self, n: f64, places: usize) -> String {
         let rounded = round_half_up(n, places as i32).abs();
         let s = format!("{rounded:.places$}");
         let (whole, frac) = s.split_once('.').unwrap_or((&s, ""));
@@ -261,17 +299,7 @@ impl Money {
             digits.push(self.decimal);
             digits.push_str(frac);
         }
-        let body = match (self.suffix, self.space) {
-            (false, false) => format!("{}{}", self.symbol, digits),
-            (false, true) => format!("{} {}", self.symbol, digits),
-            (true, true) => format!("{} {}", digits, self.symbol),
-            (true, false) => format!("{}{}", digits, self.symbol),
-        };
-        if n < 0.0 && s.bytes().any(|b| matches!(b, b'1'..=b'9')) {
-            format!("-{body}")
-        } else {
-            body
-        }
+        digits
     }
 }
 
@@ -298,5 +326,26 @@ mod tests {
         assert_eq!(Money::EUR.format(1234.5, 2), "1.234,50 €");
         assert_eq!(Money::GBP.format(-100.0, 2), "-£100.00");
         assert_eq!(Money::IDR.format(-0.001, 2), "Rp0,00");
+    }
+
+    #[test]
+    fn accounting_keeps_the_symbol_left_and_amount_right() {
+        assert_eq!(
+            Money::IDR.accounting_parts(2400.0, 2),
+            ("Rp", "2.400,00".into())
+        );
+        assert_eq!(
+            Money::IDR.accounting_parts(-52.8, 2),
+            ("Rp", "(52,80)".into())
+        );
+        assert_eq!(Money::IDR.accounting_parts(0.0, 2), ("Rp", "-".into()));
+        assert_eq!(
+            Money::IDR.accounting_parts(-0.001, 2),
+            ("Rp", "-".into())
+        );
+        assert_eq!(
+            Money::IDR.accounting_text(1200.5, 2),
+            "Rp 1.200,50"
+        );
     }
 }

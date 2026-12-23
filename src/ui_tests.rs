@@ -4,7 +4,8 @@ use rune::prefs::Prefs;
 use rune::{Env, GesturePhase, Key, KeyEvent, Mods, Runtime, WheelEvent};
 
 use crate::app::App;
-use crate::engine::Pos;
+use crate::engine::{Format, Pos};
+use crate::money::Money;
 use crate::store::{self, Doc};
 
 fn money(n: f64) -> String {
@@ -54,16 +55,7 @@ impl Window {
 
     /// The middle of a cell in the window, whether or not it holds anything.
     fn at(&self, name: &str) -> (f32, f32) {
-        let p = pos(name);
-        let app = &self.rt.state;
-        let [vx, vy, ..] = app.viewport;
-        let [sx, sy] = app.scroll.get();
-        let left: f32 = (0..p.col).map(|c| app.sheet().width(c)).sum();
-        let x = vx + crate::grid::GUTTER + left + app.sheet().width(p.col) / 2.0 - sx;
-        (
-            x,
-            vy + crate::grid::HEAD_H + (p.row as f32 + 0.5) * crate::grid::ROW_H - sy,
-        )
+        crate::grid::cell_center(&self.rt.state, pos(name))
     }
 
     fn click_cell(&mut self, name: &str) {
@@ -472,16 +464,109 @@ fn the_list_previews_what_formulas_in_the_first_column_show() {
 }
 
 #[test]
+fn a_row_drags_taller_and_undoes_in_one_step() {
+    let mut w = Window::blank();
+    w.keys("A\tB\none\ttwo\n");
+    let before = w.rt.state.sheet().row_height(0);
+    let below = crate::grid::cell_center(&w.rt.state, pos("A2"));
+    let (x, y) = w.rt.find("row-resize-0").unwrap();
+    w.drag((x, y), (x, y + 40.0));
+    assert_eq!(w.rt.state.sheet().row_height(0), before + 40.0);
+    let moved = crate::grid::cell_center(&w.rt.state, pos("A2"));
+    assert_eq!(moved.1 - below.1, 40.0);
+    w.cmd('z');
+    assert_eq!(w.rt.state.sheet().row_height(0), before);
+
+    // On a zoomed sheet the drag follows the pointer, so the stored height changes less.
+    w.rt.update(|app, tx| app.set_zoom(200, tx));
+    w.frames(1);
+    let before = w.rt.state.sheet().row_height(1);
+    let (x, y) = w.rt.find("row-resize-1").unwrap();
+    w.drag((x, y), (x, y + 20.0));
+    assert_eq!(w.rt.state.sheet().row_height(1), before + 10.0);
+}
+
+#[test]
+fn the_kept_header_row_resizes_from_its_corner_handle() {
+    let mut w = Window::open();
+    let before = w.rt.state.sheet().row_height(0);
+    let (x, y) = w.rt.find("row-resize-0").unwrap();
+    w.drag((x, y), (x, y + 20.0));
+    assert_eq!(w.rt.state.sheet().row_height(0), before + 20.0);
+    let moved = crate::grid::cell_center(&w.rt.state, pos("A2"));
+    let expected = w.rt.state.viewport[1] + 24.0 + before + 20.0 + w.rt.state.sheet().row_height(1) / 2.0;
+    assert!((moved.1 - expected).abs() < 0.01);
+}
+
+#[test]
+fn zoom_changes_by_five_percent_per_key_and_stays_in_range() {
+    let mut w = Window::blank();
+    assert_eq!(w.rt.state.zoom, 100);
+    let origin = crate::grid::cell_center(&w.rt.state, pos("A1"));
+    w.cmd('=');
+    assert_eq!(w.rt.state.zoom, 105);
+    assert_eq!(w.rt.state.prefs.get::<u32>("zoom"), Some(105));
+    let zoomed = crate::grid::cell_center(&w.rt.state, pos("A1"));
+    assert!(zoomed.1 > origin.1 && zoomed.0 > origin.0);
+    w.cmd('=');
+    assert_eq!(w.rt.state.zoom, 110);
+    w.cmd('-');
+    assert_eq!(w.rt.state.zoom, 105);
+    w.cmd('0');
+    assert_eq!(w.rt.state.zoom, 100);
+    for _ in 0..30 {
+        w.press(Key::Command('='), Mods::CMD);
+    }
+    assert_eq!(w.rt.state.zoom, 200);
+    for _ in 0..40 {
+        w.press(Key::Command('-'), Mods::CMD);
+    }
+    assert_eq!(w.rt.state.zoom, 50);
+    w.press(Key::Command('0'), Mods::CMD);
+    assert_eq!(w.rt.state.zoom, 100);
+}
+
+#[test]
+fn accounting_aligns_the_currency_at_the_left_edge() {
+    let mut w = Window::blank();
+    w.keys("Item\tCost\nTea\t120\nCake\t-52.8\nFree\t0\nTotal\t=SUM(B2:B4)\n");
+    w.rt.update(|app, tx| {
+        app.select(pos("B2"), pos("B4"));
+        app.command("accounting", tx);
+    });
+    w.frames(2);
+    assert_eq!(
+        w.rt.state.sheet().style(pos("B2")).format,
+        Format::Accounting
+    );
+    let syst = Money::system();
+    assert_eq!(w.shown("B2"), syst.accounting_text(120.0, 2));
+    assert_eq!(w.shown("B3"), syst.accounting_text(-52.8, 2));
+    assert_eq!(w.shown("B4"), syst.accounting_text(0.0, 2));
+    assert_eq!(w.shown("B5"), syst.accounting_text(67.2, 2));
+    let keys: Vec<String> = w
+        .rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.key)
+        .collect();
+    assert!(keys.iter().any(|k| k == "B2-currency"));
+    assert!(keys.iter().any(|k| k == "B5-currency"));
+}
+
+#[test]
 fn a_saved_table_opens_as_it_was() {
     let mut prefs = Prefs::memory();
     let mut w = Window::open();
     w.click_cell("C3");
     w.keys("$500\n");
+    w.rt.update(|app, _| app.doc_mut().sheet.set_row_height(2, 40.0));
     let doc = w.rt.state.doc();
     store::save(&mut prefs, doc);
     store::save_ids(&mut prefs, std::slice::from_ref(doc));
     let back: Vec<Doc> = store::load(&prefs).unwrap();
     assert_eq!((back.len(), back[0].title.as_str()), (1, "Monthly Budget"));
+    assert_eq!(back[0].sheet.row_height(2), 40.0);
     assert!(back[0].sheet == doc.sheet);
 }
 

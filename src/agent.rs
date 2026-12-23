@@ -126,7 +126,7 @@ pub fn tools() -> Vec<Json> {
                 "align": {"enum": ["Left", "Center", "Right", null]},
                 "color": tint("Text"),
                 "fill": tint("Background"),
-                "format": {"enum": ["Auto", "Number", "Currency", "Percent", "Date", "Text"]},
+                "format": {"enum": ["Auto", "Number", "Currency", "Accounting", "Percent", "Date", "Text"]},
                 "decimals": {"type": ["integer", "null"], "minimum": 0, "maximum": 10},
             }),
         ),

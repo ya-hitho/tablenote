@@ -160,6 +160,7 @@ impl Cell {
 }
 
 pub const DEFAULT_COL_WIDTH: f32 = 104.0;
+pub const DEFAULT_ROW_HEIGHT: f32 = 26.0;
 const START_COLS: u32 = 26;
 const START_ROWS: u32 = 200;
 
@@ -167,6 +168,7 @@ const START_ROWS: u32 = 200;
 pub struct Sheet {
     cells: Rc<BTreeMap<Pos, Cell>>,
     widths: Rc<BTreeMap<u32, f32>>,
+    heights: Rc<BTreeMap<u32, f32>>,
     /// The first row stays in view while the rest scrolls, and sorting leaves it alone.
     pub header: bool,
     cols: u32,
@@ -178,6 +180,7 @@ impl Default for Sheet {
         Self {
             cells: Rc::default(),
             widths: Rc::default(),
+            heights: Rc::default(),
             header: false,
             cols: START_COLS,
             rows: START_ROWS,
@@ -220,6 +223,21 @@ impl Sheet {
 
     pub fn set_width(&mut self, col: u32, width: f32) {
         Rc::make_mut(&mut self.widths).insert(col, width.clamp(32.0, 800.0).round());
+    }
+
+    pub fn row_height(&self, row: u32) -> f32 {
+        self.heights
+            .get(&row)
+            .copied()
+            .unwrap_or(DEFAULT_ROW_HEIGHT)
+    }
+
+    pub fn heights(&self) -> &BTreeMap<u32, f32> {
+        &self.heights
+    }
+
+    pub fn set_row_height(&mut self, row: u32, height: f32) {
+        Rc::make_mut(&mut self.heights).insert(row, height.clamp(18.0, 400.0).round());
     }
 
     /// One past the last column and row that hold anything.
@@ -336,6 +354,13 @@ impl Sheet {
                 self.widths
                     .iter()
                     .filter_map(|(c, w)| Some((edit.moved(*c)?, *w)))
+                    .collect(),
+            );
+        } else {
+            self.heights = Rc::new(
+                self.heights
+                    .iter()
+                    .filter_map(|(r, h)| Some((edit.moved(*r)?, *h)))
                     .collect(),
             );
         }

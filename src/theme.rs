@@ -172,11 +172,11 @@ pub const fn font(size: f32, weight: f32) -> TextStyle {
 }
 
 /// Cell text. Digits share one width so columns of numbers line up.
-pub fn cell_font(bold: bool, italic: bool) -> TextStyle {
+pub fn cell_font(bold: bool, italic: bool, zoom: f32) -> TextStyle {
     TextStyle {
         features: "'tnum' 1",
         italic,
-        ..font(13.0, if bold { 600.0 } else { 400.0 })
+        ..font(13.0 * zoom, if bold { 600.0 } else { 400.0 })
     }
 }
 

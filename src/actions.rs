@@ -72,6 +72,9 @@ impl App {
         if let Key::Command(c) = &ev.key {
             let id = match (c, shift) {
                 ('n', false) => "new",
+                ('=', _) | ('+', _) => "zoom-in",
+                ('-', _) | ('_', _) => "zoom-out",
+                ('0', _) => "zoom-reset",
                 ('\\', _) => "sidebar",
                 _ if tx.text_focused() => return false,
                 ('o', false) => "import",
@@ -100,7 +103,7 @@ impl App {
             }
             return true;
         }
-        let page = ((self.viewport[3] - grid::HEAD_H) / grid::ROW_H).max(2.0) as i32 - 1;
+        let page = grid::page_rows(self);
         match &ev.key {
             Key::Text(t) if !cmd && !ev.mods.ctrl && !t.chars().any(char::is_control) => {
                 self.begin_edit(Place::Cell, Some(t), tx);
@@ -126,6 +129,15 @@ impl App {
         match id {
             "sidebar" => {
                 self.sidebar = !self.sidebar;
+                return true;
+            }
+            "zoom-in" | "zoom-out" | "zoom-reset" => {
+                let delta = match id {
+                    "zoom-in" => 5,
+                    "zoom-out" => -5,
+                    _ => 100 - self.zoom as i32,
+                };
+                self.zoom_by(delta, tx);
                 return true;
             }
             "deleted" => {
@@ -177,6 +189,7 @@ impl App {
             "auto" => self.format(Format::Auto, tx),
             "number" => self.format(Format::Number, tx),
             "currency" => self.format(Format::Currency, tx),
+            "accounting" => self.format(Format::Accounting, tx),
             "percent" => self.format(Format::Percent, tx),
             "date" => self.format(Format::Date, tx),
             "text" => self.format(Format::Text, tx),
@@ -608,12 +621,20 @@ pub fn format_menu(app: &App) -> PopupMenu {
         .item(item("auto", "Automatic", Format::Auto))
         .item(item("number", "Number", Format::Number))
         .item(item("currency", "Currency", Format::Currency))
+        .item(item("accounting", "Accounting", Format::Accounting))
         .item(item("percent", "Percent", Format::Percent))
         .item(item("date", "Date", Format::Date))
         .item(item("text", "Plain Text", Format::Text))
         .separator()
         .item(PopupItem::new("more-decimals", "More Decimals"))
         .item(PopupItem::new("fewer-decimals", "Fewer Decimals"))
+}
+
+pub fn zoom_menu() -> PopupMenu {
+    PopupMenu::new()
+        .item(PopupItem::new("zoom-in", "Zoom In"))
+        .item(PopupItem::new("zoom-out", "Zoom Out"))
+        .item(PopupItem::new("zoom-reset", "Reset Zoom"))
 }
 
 pub fn total_menu() -> PopupMenu {

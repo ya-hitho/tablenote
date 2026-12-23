@@ -779,6 +779,7 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
         Format::Auto => "Automatic",
         Format::Number => "Number",
         Format::Currency => "Currency",
+        Format::Accounting => "Accounting",
         Format::Percent => "Percent",
         Format::Date => "Date",
         Format::Text => "Plain Text",
@@ -881,6 +882,19 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                     icon_button(t, "more", "More", &icons::MORE, false).on_press(
                         |s: &mut App, tx: &mut Tx| open_menu(tx, actions::more_menu(s), "more"),
                     ),
+                )
+                .child(gap())
+                .child(
+                    button(t, "zoom", "Zoom")
+                        .px(8.0)
+                        .child(
+                            text(format!("{}%", app.zoom))
+                                .font(font(12.0, 500.0))
+                                .color(t.muted),
+                        )
+                        .on_press(|_: &mut App, tx: &mut Tx| {
+                            open_menu(tx, actions::zoom_menu(), "zoom");
+                        }),
                 ),
         )
 }

@@ -160,6 +160,7 @@ pub enum Format {
     Auto,
     Number,
     Currency,
+    Accounting,
     Percent,
     Date,
     Text,
@@ -477,6 +478,7 @@ pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
             }
         },
         Format::Currency => Money::system().format(n, places(2)),
+        Format::Accounting => Money::system().accounting_text(n, places(2)),
         Format::Percent => {
             let p = n * 100.0;
             match decimals {

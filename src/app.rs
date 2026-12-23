@@ -50,6 +50,10 @@ pub enum Hold {
         col: u32,
         from: f32,
     },
+    ResizeRow {
+        row: u32,
+        from: f32,
+    },
 }
 
 pub struct App {
@@ -87,6 +91,8 @@ pub struct App {
     pub viewport: [f32; 4],
     /// The rows and columns currently drawn.
     pub band: Band,
+    /// View zoom as a percentage, from 50 to 200 in steps of 5.
+    pub zoom: u32,
     pub prefs: Prefs,
     #[cfg(not(target_arch = "wasm32"))]
     pub link: crate::sync::Link,
@@ -130,6 +136,7 @@ impl App {
             ));
         }
         docs.sort_by_key(|d| std::cmp::Reverse(d.modified));
+        let zoom = prefs.get::<u32>("zoom").unwrap_or(100).clamp(50, 200);
         let mut app = Self {
             docs,
             open: 0,
@@ -153,6 +160,7 @@ impl App {
             scroll: Rc::default(),
             viewport: [0.0, 0.0, 900.0, 700.0],
             band: Band::default(),
+            zoom,
             prefs,
             #[cfg(not(target_arch = "wasm32"))]
             link: Default::default(),
@@ -175,6 +183,25 @@ impl App {
 
     pub fn doc(&self) -> &Doc {
         &self.docs[self.open]
+    }
+
+    pub fn zoom_factor(&self) -> f32 {
+        self.zoom as f32 / 100.0
+    }
+
+    pub fn set_zoom(&mut self, percent: i32, tx: &mut Tx) {
+        let next = percent.clamp(50, 200) as u32;
+        if next == self.zoom {
+            return;
+        }
+        self.zoom = next;
+        self.prefs.set("zoom", &next).ok();
+        self.band = grid::band(self);
+        tx.instant();
+    }
+
+    pub fn zoom_by(&mut self, delta: i32, tx: &mut Tx) {
+        self.set_zoom(self.zoom as i32 + delta, tx);
     }
 
     pub fn doc_mut(&mut self) -> &mut Doc {

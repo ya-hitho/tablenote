@@ -93,6 +93,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Format", "Automatic", "auto"),
         item!("Format", "Number", "number"),
         item!("Format", "Currency", "currency"),
+        item!("Format", "Accounting", "accounting"),
         item!("Format", "Percent", "percent"),
         item!("Format", "Date", "date"),
         item!("Format", "Plain Text", "text"),
@@ -109,6 +110,9 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("Table", "Fill Down", "fill-down", "cmd+d"),
         item!("Table", "Fill Right", "fill-right", "cmd+r"),
         item!("View", "Show or Hide Sidebar", "sidebar", "cmd+\\"),
+        item!("View", "Zoom In", "zoom-in", "cmd+="),
+        item!("View", "Zoom Out", "zoom-out", "cmd+-"),
+        item!("View", "Reset Zoom", "zoom-reset", "cmd+0"),
     ];
     #[cfg(target_os = "macos")]
     {
