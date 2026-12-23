@@ -636,9 +636,6 @@ pub fn format_menu(app: &App) -> PopupMenu {
         .item(item("percent", "Percent", Format::Percent))
         .item(item("date", "Date", Format::Date))
         .item(item("text", "Plain Text", Format::Text))
-        .separator()
-        .item(PopupItem::new("more-decimals", "More Decimals"))
-        .item(PopupItem::new("fewer-decimals", "Fewer Decimals"))
 }
 
 pub fn zoom_menu() -> PopupMenu {

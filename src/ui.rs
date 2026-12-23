@@ -828,6 +828,14 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                 .items_center()
                 .gap(2.0)
                 .child(format)
+                .child(
+                    icon_button(t, "more-decimals", "More Decimals", &icons::DECIMAL_MORE, false)
+                        .on_press(command("more-decimals")),
+                )
+                .child(
+                    icon_button(t, "fewer-decimals", "Fewer Decimals", &icons::DECIMAL_FEWER, false)
+                        .on_press(command("fewer-decimals")),
+                )
                 .child(gap())
                 .child(
                     icon_button(t, "bold", "Bold", &icons::BOLD, style.bold)

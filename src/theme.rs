@@ -220,6 +220,8 @@ pub mod icons {
         LEFT r#"<path d="M3.5 5h13M3.5 10h8M3.5 15h11"/>"#;
         CENTER r#"<path d="M3.5 5h13M6 10h8M4.5 15h11"/>"#;
         RIGHT r#"<path d="M3.5 5h13M8.5 10h8M5.5 15h11"/>"#;
+        DECIMAL_MORE r#"<circle cx="3.5" cy="14.5" r="1"/><rect x="6" y="5" width="7" height="11" rx="3.5"/><path d="M15 10h3M16.5 8.5v3"/>"#;
+        DECIMAL_FEWER r#"<circle cx="3.5" cy="14.5" r="1"/><rect x="6" y="5" width="7" height="11" rx="3.5"/><path d="M15 10h3"/>"#;
         SUM r#"<path d="M14.5 6V4h-9l5 6-5 6h9v-2"/>"#;
         MORE r#"<circle cx="10" cy="10" r="7"/><path stroke-width="1.8" d="M6.9 10h.01M10 10h.01M13.1 10h.01"/>"#;
         CHEVRON r#"<path d="M6.5 8.25L10 11.75l3.5-3.5"/>"#;

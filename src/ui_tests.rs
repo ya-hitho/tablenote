@@ -573,26 +573,15 @@ fn fewer_decimals_reaches_whole_numbers() {
     w.frames(1);
     let m = Money::system();
     assert_eq!(w.shown("A1"), m.accounting_text(300.0, 2));
-    w.rt.update(|app, tx| {
-        app.command("fewer-decimals", tx);
-    });
-    w.frames(1);
+    w.click("fewer-decimals");
     assert_eq!(w.shown("A1"), m.accounting_text(300.0, 1));
-    w.rt.update(|app, tx| {
-        app.command("fewer-decimals", tx);
-    });
-    w.frames(1);
+    w.click("fewer-decimals");
     assert_eq!(w.shown("A1"), m.accounting_text(300.0, 0));
     assert!(!w.shown("A1").contains(m.decimal));
-    w.rt.update(|app, tx| {
-        app.command("fewer-decimals", tx);
-    });
-    w.frames(1);
+    w.click("fewer-decimals");
     assert_eq!(w.rt.state.sheet().style(pos("A1")).decimals, Some(0));
     for _ in 0..3 {
-        w.rt.update(|app, tx| {
-            app.command("more-decimals", tx);
-        });
+        w.click("more-decimals");
     }
     w.frames(1);
     assert_eq!(w.shown("A1"), m.accounting_text(300.0, 3));
