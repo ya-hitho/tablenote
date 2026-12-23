@@ -304,7 +304,7 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
         if on {
             deleted = deleted.checked(true).fill(selected_fill(t));
         }
-        bottom = bottom.child(deleted);
+        bottom = bottom.child(deleted.shrink_by(0.0));
     }
     #[cfg(unix)]
     let footer = [
@@ -353,8 +353,14 @@ fn footer_button(
         .items_center()
         .radius(6.0)
         .hover(t.hover)
-        .child(icon(glyph, 15.0).color(ink))
-        .child(text(shown).font(font(12.0, 400.0)).color(ink))
+        .child(icon(glyph, 15.0).color(ink).shrink_by(0.0))
+        .child(
+            text(shown)
+                .key(format!("{key}-label"))
+                .font(font(12.0, 400.0))
+                .color(ink)
+                .truncate(),
+        )
 }
 
 /// Offers a newer version once there is one.

@@ -603,6 +603,33 @@ fn only_the_selected_directory_tables_are_listed() {
 }
 
 #[test]
+fn footer_directory_label_does_not_overlap_recently_deleted() {
+    let mut w = Window::open();
+    let long = PathBuf::from("/tmp/Desa Kampung Baru Something Long/Tables");
+    w.rt.update(|app, tx| {
+        app.add_directory(long.clone(), tx);
+        assert!(app.select_directory(Some(long), tx));
+    });
+    w.frames(2);
+    let blank = w.rt.state.doc().id.clone();
+    w.rt.update(|app, tx| app.delete_doc(&blank, tx));
+    w.frames(2);
+    assert!(w.rt.find("recently-deleted").is_some());
+    let storage = w.rt.presented("storage").unwrap().0;
+    let label = w.rt.presented("storage-label").unwrap().0;
+    let deleted = w.rt.presented("recently-deleted").unwrap().0;
+    let storage_right = storage[0] + storage[2];
+    assert!(
+        storage_right <= deleted[0],
+        "storage button {storage:?} overlaps recently deleted {deleted:?}"
+    );
+    assert!(
+        label[0] + label[2] <= deleted[0],
+        "directory label {label:?} overlaps recently deleted {deleted:?}"
+    );
+}
+
+#[test]
 fn pinned_tables_come_first_in_their_directory() {
     let mut w = Window::open();
     assert!(w.rt.find("pinned-heading").is_none());
