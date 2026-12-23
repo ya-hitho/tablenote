@@ -530,7 +530,7 @@ fn only_the_selected_directory_tables_are_listed() {
 
     // Selecting a directory shows only its tables and opens one of them.
     w.click("storage");
-    w.rt.resolve_popup(Some("dir:0")).unwrap();
+    w.click("dir:0");
     w.frames(2);
     assert_eq!(w.rt.state.link.active, Some(one.clone()));
     assert_eq!(
@@ -561,7 +561,7 @@ fn only_the_selected_directory_tables_are_listed() {
 
     // Back to the local default, which lists only local tables again.
     w.click("storage");
-    w.rt.resolve_popup(Some("dir:local")).unwrap();
+    w.click("dir:local");
     w.frames(2);
     assert_eq!(w.rt.state.link.active, None);
     assert_eq!(w.rt.state.doc().dir, None);
@@ -572,7 +572,7 @@ fn only_the_selected_directory_tables_are_listed() {
     // Selecting an empty directory opens an empty table in it, so no other table shows.
     w.rt.update(|app, tx| app.add_directory(empty.clone(), tx));
     w.click("storage");
-    w.rt.resolve_popup(Some("dir:2")).unwrap();
+    w.click("dir:2");
     w.frames(2);
     assert_eq!(w.rt.state.link.active, Some(empty.clone()));
     let blank = w.rt.state.doc().id.clone();
@@ -723,7 +723,7 @@ fn footer_directory_label_does_not_overlap_recently_deleted() {
 }
 
 #[test]
-fn selected_added_directory_has_a_remove_button() {
+fn hovered_directory_rows_in_the_list_offer_a_remove_button() {
     let mut w = Window::open();
     assert!(w.rt.find("remove-directory").is_none());
     for dir in [
@@ -735,13 +735,24 @@ fn selected_added_directory_has_a_remove_button() {
             assert!(app.select_directory(Some(dir.clone()), tx));
         });
         w.frames(2);
-        assert!(w.rt.find("remove-directory").is_some());
-        w.click("remove-directory");
+        assert!(w.rt.find("storage-panel").is_none());
+        w.click("storage");
+        assert!(w.rt.find("storage-panel").is_some());
+        assert!(w.rt.find("remove-dir:0").is_none());
+        let (x, y) = w.rt.find("dir:0").unwrap();
+        w.rt.pointer_move(x, y);
+        w.frames(2);
+        assert!(w.rt.find("remove-dir:0").is_some());
+        let (x, y) = w.rt.find("remove-dir:0").unwrap();
+        w.rt.pointer_move(x, y);
+        w.frames(2);
+        assert!(w.rt.find("remove-dir:0").is_some());
+        w.click("remove-dir:0");
+        assert!(w.rt.find("storage-panel").is_none());
         assert!(w.rt.state.link.folders.is_empty());
         assert_eq!(w.rt.state.link.active, None);
         assert_eq!(w.rt.state.doc().dir, None);
         assert!(w.rt.state.docs.iter().all(|d| d.dir.is_none()));
-        assert!(w.rt.find("remove-directory").is_none());
     }
 }
 
@@ -782,7 +793,7 @@ fn recently_deleted_follows_the_selected_directory() {
 
     // Switching back to Local shows its own deleted tables, not the other directory's.
     w.click("storage");
-    w.rt.resolve_popup(Some("dir:local")).unwrap();
+    w.click("dir:local");
     w.frames(2);
     assert!(!w.rt.state.showing_deleted);
     assert_eq!(trash_count(&w).as_deref(), Some("2"));
@@ -807,7 +818,7 @@ fn recently_deleted_follows_the_selected_directory() {
 
     // The other directory still has its own trash button and deleted table.
     w.click("storage");
-    w.rt.resolve_popup(Some("dir:0")).unwrap();
+    w.click("dir:0");
     w.frames(2);
     assert_eq!(trash_count(&w).as_deref(), Some("1"));
     w.click("recently-deleted");
@@ -858,7 +869,7 @@ fn pinned_tables_come_first_in_their_directory() {
 
     // Returning to the local directory restores its pinned tables first.
     w.click("storage");
-    w.rt.resolve_popup(Some("dir:local")).unwrap();
+    w.click("dir:local");
     w.frames(2);
     assert!(w.rt.find("pinned-heading").is_some());
     assert!(w.rt.find("table-trip").is_some());

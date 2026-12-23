@@ -25,6 +25,9 @@ const UNDO_LIMIT: usize = 200;
 pub enum Popover {
     TextColor,
     Fill,
+    /// The list of directories to pick from or remove.
+    #[cfg(not(target_arch = "wasm32"))]
+    Storage,
     /// OpenCode, which can work on the tables through its agent.
     #[cfg(unix)]
     Agents,
@@ -75,6 +78,8 @@ pub struct App {
     pub search: TextEdit,
     pub sidebar: bool,
     pub popover: Option<Popover>,
+    /// The directory row the pointer is over in the storage list.
+    pub storage_hover: Option<String>,
     /// Whether the colour popover also shows Tailwind's colours.
     pub more_colors: bool,
     /// The one of those under the pointer.
@@ -166,6 +171,7 @@ impl App {
             search: TextEdit::new(""),
             sidebar: true,
             popover: None,
+            storage_hover: None,
             more_colors: false,
             over_color: None,
             menu: None,

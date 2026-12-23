@@ -2,8 +2,8 @@
 //! over them.
 
 use rune::{
-    Align, Color, Cx, El, Icon, LocalTime, PointerPress, PopupItem, PopupMenu, ScrollSpec, Side,
-    Spring, Tx, col, el, icon, row, text, text_input,
+    Align, Color, Cx, El, Icon, LocalTime, PointerPress, PopupEntry, PopupItem, PopupMenu,
+    ScrollSpec, Side, Spring, Tx, col, el, icon, row, text, text_input,
 };
 use rune_kit::{Kit, Menu, MenuMetrics, ScrollBar};
 
@@ -71,9 +71,14 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                 .w_full()
                 .h_full()
                 .hover_passes_below()
-                .on_press(|s: &mut App| s.popover = None),
+                .on_press(|s: &mut App| {
+                    s.popover = None;
+                    s.storage_hover = None;
+                }),
         );
         root = root.child(match p {
+            #[cfg(not(target_arch = "wasm32"))]
+            Popover::Storage => storage_panel(app, &t, hair),
             #[cfg(unix)]
             Popover::Agents => agents(app, &t, hair),
             Popover::TextColor | Popover::Fill => palette(app, &t, p),
@@ -285,9 +290,6 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
     #[cfg(not(target_arch = "wasm32"))]
     {
         bottom = bottom.child(storage(app, t).grow(1.0).min_w(0.0));
-        if app.can_remove_active_directory() {
-            bottom = bottom.child(remove_directory_button(t).shrink_by(0.0));
-        }
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -431,30 +433,14 @@ fn storage(app: &App, t: &Theme) -> El {
                 .min_w(0.0),
         );
     }
-    line.on_press(|s: &mut App, tx: &mut Tx| {
-        tx.popup_menu(s.place_menu(), "storage", |s: &mut App, id, tx| {
-            if let Some(id) = id {
-                s.pick_place(id, tx);
-            }
-        });
+    line.on_press(|s: &mut App| {
+        s.storage_hover = None;
+        s.popover = if s.popover == Some(Popover::Storage) {
+            None
+        } else {
+            Some(Popover::Storage)
+        };
     })
-}
-
-/// Removes the selected directory from tablenote without touching its files.
-#[cfg(not(target_arch = "wasm32"))]
-fn remove_directory_button(t: &Theme) -> El {
-    el().key("remove-directory")
-        .role("button")
-        .label("Remove directory from tablenote")
-        .help("Remove from tablenote. Files stay in place.")
-        .focusable(true)
-        .size(24.0, 24.0)
-        .center()
-        .radius(6.0)
-        .hover(t.hover)
-        .press(t.press)
-        .child(icon(&icons::CLOSE, 13.0).color(t.muted))
-        .on_press(command("remove-directory"))
 }
 
 /// A heading above the tables kept in one directory.
@@ -1398,6 +1384,190 @@ fn agents(app: &App, t: &Theme, hair: f32) -> El {
         .anchored(anchor, Side::Top, Align::Start, 6.0)
         .on_escape(|s: &mut App, _| s.popover = None)
         .child(list)
+}
+
+/// The directory list: pick a directory, or remove an added one with its hover icon.
+#[cfg(not(target_arch = "wasm32"))]
+fn storage_panel(app: &App, t: &Theme, hair: f32) -> El {
+    let menu = app.place_menu();
+    let mut rows: Vec<El> = Vec::new();
+    for entry in menu.entries() {
+        match entry {
+            PopupEntry::Separator => rows.push(
+                col()
+                    .w_full()
+                    .py(4.0)
+                    .child(el().w_full().h(hair).fill(t.edge)),
+            ),
+            PopupEntry::Item(item) => {
+                let id = item.id();
+                if id.starts_with("heading:") {
+                    rows.push(storage_heading(t, item.title()));
+                } else if id == "dir:local" {
+                    rows.push(storage_dir_row(app, t, item, None));
+                } else if let Some(index) = id
+                    .strip_prefix("dir:")
+                    .and_then(|n| n.parse::<usize>().ok())
+                {
+                    rows.push(storage_dir_row(app, t, item, Some(index)));
+                } else {
+                    rows.push(storage_action_row(t, item));
+                }
+            }
+            PopupEntry::Submenu { title, menu, .. } => {
+                rows.push(storage_heading(t, title));
+                for sub in menu.entries() {
+                    if let PopupEntry::Item(item) = sub {
+                        rows.push(storage_action_row(t, item));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    panel(t)
+        .key("storage-panel")
+        .role("dialog")
+        .label("Directories")
+        .anchored("storage", Side::Top, Align::Start, 6.0)
+        .instant_changes()
+        .on_escape(|s: &mut App, _| {
+            s.popover = None;
+            s.storage_hover = None;
+        })
+        .child(col().w(280.0).padding(4.0).children(rows))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn storage_heading(t: &Theme, label: &str) -> El {
+    text(label.to_string())
+        .w_full()
+        .px(8.0)
+        .pt(6.0)
+        .pb(2.0)
+        .font(font(11.5, 600.0))
+        .color(t.muted)
+        .truncate()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn storage_action_row(t: &Theme, item: &PopupItem) -> El {
+    let id = item.id().to_string();
+    row()
+        .key(id.clone())
+        .role("button")
+        .label(item.title().to_string())
+        .focusable(true)
+        .w_full()
+        .h(30.0)
+        .px(8.0)
+        .radius(6.0)
+        .items_center()
+        .hover(t.hover)
+        .press(t.press)
+        .child(
+            text(item.title().to_string())
+                .font(font(13.0, 400.0))
+                .color(t.text)
+                .truncate()
+                .grow(1.0),
+        )
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            s.popover = None;
+            s.storage_hover = None;
+            s.pick_place(&id, tx);
+        })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn storage_dir_row(app: &App, t: &Theme, item: &PopupItem, index: Option<usize>) -> El {
+    let id = item.id().to_string();
+    let checked = item.is_checked();
+    let label = item.title().to_string();
+    let hovered = app.storage_hover.as_deref() == Some(id.as_str());
+    let hover_on = id.clone();
+    let hover_off = id.clone();
+    let pick_id = id.clone();
+    let mut line = row()
+        .key(format!("storage-dir-row:{id}"))
+        .w_full()
+        .h(30.0)
+        .radius(6.0)
+        .items_center();
+    if index.is_some() {
+        line = line
+            .on_hover_change(move |s: &mut App, over, _| {
+                if over {
+                    s.storage_hover = Some(hover_on.clone());
+                } else if s.storage_hover.as_deref() == Some(hover_off.as_str()) {
+                    s.storage_hover = None;
+                }
+            });
+        if hovered {
+            line = line.fill(t.hover);
+        }
+    } else {
+        line = line.hover(t.hover);
+    }
+    let mut pick = row()
+        .key(id)
+        .role("button")
+        .label(format!("Open {label}"))
+        .focusable(true)
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .px(8.0)
+        .gap(6.0)
+        .items_center()
+        .press(t.press)
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            s.popover = None;
+            s.storage_hover = None;
+            s.pick_place(&pick_id, tx);
+        });
+    if checked {
+        pick = pick.child(icon(&icons::CHECK, 14.0).color(t.accent).shrink_by(0.0));
+    } else {
+        pick = pick.child(el().size(14.0, 14.0).shrink_by(0.0));
+    }
+    pick = pick.child(
+        text(label.clone())
+            .font(font(13.0, if checked { 500.0 } else { 400.0 }))
+            .color(t.text)
+            .truncate()
+            .grow(1.0),
+    );
+    line = line.child(pick);
+    if let Some(index) = index {
+        if hovered {
+            line = line.child(
+                el().key(format!("remove-dir:{index}"))
+                    .role("button")
+                    .label(format!("Remove {label} from tablenote"))
+                    .help("Remove from tablenote. Files stay in place.")
+                    .focusable(true)
+                    .size(24.0, 24.0)
+                    .center()
+                    .radius(6.0)
+                    .hover(t.press)
+                    .press(t.press)
+                    .shrink_by(0.0)
+                    .child(icon(&icons::CLOSE, 13.0).color(t.muted))
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        s.popover = None;
+                        s.storage_hover = None;
+                        s.remove_directory_at(index, tx);
+                    }),
+            );
+        } else {
+            line = line.child(el().size(24.0, 24.0).shrink_by(0.0));
+        }
+        line = line.pr(2.0);
+    } else {
+        line = line.pr(4.0);
+    }
+    line
 }
 
 /// The active cell's colour of the kind a popover changes.

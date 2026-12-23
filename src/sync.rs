@@ -1058,32 +1058,31 @@ impl App {
         true
     }
 
-    /// Whether the selected directory was added by the person and can be removed again.
-    pub fn can_remove_active_directory(&self) -> bool {
-        self.link.active.as_ref().is_some_and(|path| {
-            self.link.folders.iter().any(|folder| folder.path == *path)
-        })
-    }
-
-    /// Removes the selected directory from tablenote without touching its files, locally or
-    /// remotely. Its tables leave the app too; they come back when the directory is added again.
-    pub fn remove_active_directory(&mut self, tx: &mut Tx) -> bool {
-        let Some(dir) = self.link.active.clone() else {
+    /// Removes one of the added directories by its place in the directory list.
+    pub fn remove_directory_at(&mut self, index: usize, tx: &mut Tx) -> bool {
+        let Some(dir) = self.link.folders.get(index).map(|folder| folder.path.clone()) else {
             return false;
         };
+        self.remove_directory(&dir, tx)
+    }
+
+    /// Forgets a configured directory and its tables here, leaving the real folder or remote
+    /// untouched. When it was selected, Local Default takes over.
+    fn remove_directory(&mut self, dir: &Path, tx: &mut Tx) -> bool {
         if !self.link.folders.iter().any(|folder| folder.path == dir) {
             return false;
         }
         self.settle(tx);
         self.swipe.close();
+        let active_removed = self.link.active.as_deref() == Some(dir);
+        let open_id = self.doc().id.clone();
         let removed: BTreeSet<String> = self
             .docs
             .iter()
-            .filter(|doc| doc.dir.as_deref() == Some(dir.as_path()))
+            .filter(|doc| doc.dir.as_deref() == Some(dir))
             .map(|doc| doc.id.clone())
             .collect();
-        self.docs
-            .retain(|doc| doc.dir.as_deref() != Some(dir.as_path()));
+        self.docs.retain(|doc| doc.dir.as_deref() != Some(dir));
         for id in &removed {
             store::remove(&mut self.prefs, id);
         }
@@ -1092,12 +1091,12 @@ impl App {
         let removed_deleted: Vec<String> = self
             .deleted
             .iter()
-            .filter(|entry| entry.doc.dir.as_deref() == Some(dir.as_path()))
+            .filter(|entry| entry.doc.dir.as_deref() == Some(dir))
             .map(|entry| entry.doc.id.clone())
             .collect();
         if !removed_deleted.is_empty() {
             self.deleted
-                .retain(|entry| entry.doc.dir.as_deref() != Some(dir.as_path()));
+                .retain(|entry| entry.doc.dir.as_deref() != Some(dir));
             for id in &removed_deleted {
                 store::remove(&mut self.prefs, id);
             }
@@ -1105,16 +1104,23 @@ impl App {
         }
         store::save_ids(&mut self.prefs, &self.docs);
         self.link.folders.retain(|folder| folder.path != dir);
-        self.link.active = None;
-        self.link.notice = None;
-        self.showing_deleted = false;
+        if active_removed {
+            self.link.active = None;
+            self.link.notice = None;
+            self.showing_deleted = false;
+        }
         self.persist_links();
-        let index = match self.docs.iter().position(|doc| doc.dir.is_none()) {
-            Some(i) => i,
-            None => {
-                self.add_blank_in(None);
-                self.docs.iter().position(|doc| doc.dir.is_none()).unwrap_or(0)
+        let open_gone = self.docs.iter().all(|doc| doc.id != open_id);
+        let index = if active_removed || open_gone {
+            match self.docs.iter().position(|doc| doc.dir.is_none()) {
+                Some(i) => i,
+                None => {
+                    self.add_blank_in(None);
+                    self.docs.iter().position(|doc| doc.dir.is_none()).unwrap_or(0)
+                }
             }
+        } else {
+            self.docs.iter().position(|doc| doc.id == open_id).unwrap_or(0)
         };
         self.show(index);
         self.tables_saved();
@@ -1428,12 +1434,6 @@ impl App {
                 .separator()
                 .item(PopupItem::new("show-folder", "Show Folder"));
         }
-        if self.can_remove_active_directory() {
-            menu = menu.separator().item(
-                PopupItem::new("remove-directory", "Remove from tablenote")
-                    .destructive(true),
-            );
-        }
         menu
     }
 
@@ -1450,9 +1450,6 @@ impl App {
         match id {
             "local" | "dir:local" => {
                 self.select_directory(None, tx);
-            }
-            "remove-directory" => {
-                self.remove_active_directory(tx);
             }
             "folder" => {
                 let options = rune::FileDialogOptions {
@@ -1878,8 +1875,7 @@ mod tests {
         let mut a = Mac::joined(&shared);
         assert_eq!(shared.files().len(), 4);
         assert_eq!(a.app.link.active, Some(shared.0.clone()));
-        assert!(a.app.can_remove_active_directory());
-        assert!(a.app.remove_active_directory(&mut a.tx));
+        assert!(a.app.remove_directory_at(0, &mut a.tx));
         assert!(a.app.link.folders.is_empty());
         assert_eq!(a.app.link.active, None);
         assert_eq!(shared.files().len(), 4);
@@ -1894,10 +1890,12 @@ mod tests {
         assert_eq!(a.app.docs.len(), 5);
         assert_eq!(a.doc("trip").map(|d| d.dir.clone()), Some(Some(shared.0.clone())));
 
-        // The local default itself cannot be removed.
+        // A folder can also be removed while Local Default is selected.
         assert!(a.app.select_directory(None, &mut a.tx));
-        assert!(!a.app.can_remove_active_directory());
-        assert!(!a.app.remove_active_directory(&mut a.tx));
+        assert!(a.app.remove_directory_at(0, &mut a.tx));
+        assert!(a.app.link.folders.is_empty());
+        assert_eq!(a.app.link.active, None);
+        assert!(!a.app.remove_directory_at(0, &mut a.tx));
     }
 
     #[test]
@@ -1911,8 +1909,7 @@ mod tests {
         a.sync_now();
         let remote = test.root.join("Tables");
         assert_eq!(remote.read_dir().unwrap().count(), 4);
-        assert!(a.app.can_remove_active_directory());
-        assert!(a.app.remove_active_directory(&mut a.tx));
+        assert!(a.app.remove_directory_at(0, &mut a.tx));
         assert!(a.app.link.folders.is_empty());
         assert_eq!(a.app.link.active, None);
         assert_eq!(remote.read_dir().unwrap().count(), 4);
@@ -2220,7 +2217,6 @@ mod tests {
         assert_eq!(order[pos("dir:1")].1, "test");
         assert!(order.iter().all(|(_, title, _)| !title.contains("dirs)")));
         assert!(order.iter().all(|(id, _, _)| id != "Add rclone Remote"));
-        assert_eq!(order[pos("remove-directory")].1, "Remove from tablenote");
         let remotes = remote_picker.expect("Add Remote Directory submenu");
         assert!(remotes.iter().any(|r| r == "test"));
     }

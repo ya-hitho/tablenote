@@ -269,10 +269,6 @@ impl App {
             "export" => self.export(tx),
             #[cfg(not(target_arch = "wasm32"))]
             "folder" => self.pick_place(id, tx),
-            #[cfg(not(target_arch = "wasm32"))]
-            "remove-directory" => {
-                self.remove_active_directory(tx);
-            }
             "duplicate" => {
                 let id = self.doc().id.clone();
                 self.duplicate_doc(&id, tx);
