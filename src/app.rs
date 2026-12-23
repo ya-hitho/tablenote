@@ -14,7 +14,7 @@ use crate::samples;
 use crate::store::{self, Deleted, Doc, Selection};
 use crate::swipe::Swipe;
 
-pub const APP_ID: &str = "app.tablenote";
+pub const APP_ID: &str = "tablenote";
 /// Seconds of quiet after an edit before it's written.
 const SAVE_AFTER: f64 = 0.4;
 const UNDO_LIMIT: usize = 200;
@@ -23,9 +23,6 @@ const UNDO_LIMIT: usize = 200;
 pub enum Popover {
     TextColor,
     Fill,
-    /// The apps whose agents can work in the tables.
-    #[cfg(unix)]
-    Agents,
 }
 
 /// Cells on the clipboard, kept so a paste inside the app carries formulas and styles.
@@ -93,8 +90,6 @@ pub struct App {
     pub prefs: Prefs,
     #[cfg(not(target_arch = "wasm32"))]
     pub link: crate::sync::Link,
-    #[cfg(unix)]
-    pub connect: crate::connect::Connect,
     #[cfg(target_os = "macos")]
     pub updates: crate::update::Updates,
     /// When unsaved edits are due to be written, on the window's clock.
@@ -161,8 +156,6 @@ impl App {
             prefs,
             #[cfg(not(target_arch = "wasm32"))]
             link: Default::default(),
-            #[cfg(unix)]
-            connect: Default::default(),
             #[cfg(target_os = "macos")]
             updates: Default::default(),
             save_at: None,

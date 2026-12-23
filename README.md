@@ -2,6 +2,7 @@
 
 tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](https://github.com/taylorotwell/tables) for macOS. It is like Apple Notes for Excel.
 
+- Currency symbols and separators follow the system locale, with `Rp` for Indonesian locales and as the fallback.
 - Over 100 of the functions you already know, from `SUM` and `IF` to `XLOOKUP`.
 - Currency, percent and date formats, text styles, and cell colors.
 - Sorting, filling, and undo.
@@ -32,7 +33,7 @@ Replace `vulkan-radeon` with `vulkan-intel` or `vulkan-nouveau` for your GPU. Re
 
 `scripts/install-linux.sh` runs `cargo build --release --locked` with the system Rust toolchain. It installs the binary to `~/.local/bin/tablenote`, the icon to `~/.local/share/icons/hicolor/256x256/apps/tablenote.png`, and the launcher to `~/.local/share/applications/tablenote.desktop`. To package the release under `dist/linux` without installing it, run `scripts/linux-app.sh`. Run the tests with `cargo test`.
 
-Settings and the tables live under `~/.config/app.tablenote/`. You can also run tablenote headlessly from a debug build:
+Settings and the tables live under `~/.config/tablenote/`. You can also run tablenote headlessly from a debug build:
 
 ```bash
 cargo run -- --snap tablenote.png
@@ -42,7 +43,7 @@ cargo run -- --snap tablenote.png
 
 tablenote speaks [MCP](https://modelcontextprotocol.io), so an agent can read, create and edit your tables while you watch. Ctrl-Z takes back an agent's edits one step at a time, and agents can't delete a table.
 
-Click "Connect Claude" or "Connect ChatGPT" in the sidebar to add tablenote to the settings of an installed Claude Code, Claude Desktop or Codex app. Or add it by hand.
+Or add it by hand.
 
 To add tablenote to Claude Code:
 

@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use super::date;
 
+use crate::money::Money;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
     Div0,
@@ -163,7 +165,8 @@ pub enum Format {
     Text,
 }
 
-/// What typed text means: `$1,200` is a number shown as currency, `12%` is 0.12 as a percentage.
+/// What typed text means: `$1,200` or `Rp1.200` is a number shown as currency, `12%` is 0.12
+/// as a percentage.
 pub fn parse_literal(input: &str) -> (Value, Format) {
     let s = input.trim();
     if s.is_empty() {
@@ -182,30 +185,26 @@ pub fn parse_literal(input: &str) -> (Value, Format) {
     if s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("false") {
         return (Value::Bool(s.eq_ignore_ascii_case("true")), Format::Auto);
     }
+    if let Some(n) = parse_money(s, &Money::system()) {
+        return (Value::Num(n), Format::Currency);
+    }
     let (neg, rest) = match s.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, s.strip_prefix('+').unwrap_or(s)),
     };
-    let (currency, rest) = match rest.strip_prefix('$') {
-        Some(rest) => (true, rest),
-        None => (false, rest),
-    };
-    let (neg, rest) = match rest.strip_prefix('-') {
-        Some(rest) if currency && !neg => (true, rest),
-        _ => (neg, rest),
-    };
     let (percent, digits) = match rest.strip_suffix('%') {
-        Some(d) if !currency => (true, d.trim_end()),
+        Some(d) => (true, d.trim_end()),
         _ => (false, rest),
     };
     if let Some(n) = parse_number(digits) {
         let n = if neg { -n } else { n };
         let n = if percent { n / 100.0 } else { n };
-        let format = match (currency, percent) {
-            (true, _) => Format::Currency,
-            (_, true) => Format::Percent,
-            _ if digits.contains(',') => Format::Number,
-            _ => Format::Auto,
+        let format = if percent {
+            Format::Percent
+        } else if digits.contains(',') {
+            Format::Number
+        } else {
+            Format::Auto
         };
         return (Value::Num(n), format);
     }
@@ -213,6 +212,127 @@ pub fn parse_literal(input: &str) -> (Value, Format) {
         return (Value::Num(serial), Format::Date);
     }
     (Value::text(input), Format::Auto)
+}
+
+fn symbol_prefix<'a>(s: &'a str, symbol: &str) -> Option<&'a str> {
+    if symbol.is_empty() {
+        return None;
+    }
+    if let Some(rest) = s.strip_prefix(symbol) {
+        return Some(rest);
+    }
+    if symbol.is_ascii() && s.len() >= symbol.len() && s.is_char_boundary(symbol.len()) {
+        let (head, rest) = s.split_at(symbol.len());
+        if head.eq_ignore_ascii_case(symbol) {
+            return Some(rest);
+        }
+    }
+    None
+}
+
+fn symbol_suffix<'a>(s: &'a str, symbol: &str) -> Option<&'a str> {
+    if symbol.is_empty() {
+        return None;
+    }
+    if let Some(rest) = s.strip_suffix(symbol) {
+        return Some(rest);
+    }
+    if symbol.is_ascii() && s.len() >= symbol.len() {
+        let split = s.len() - symbol.len();
+        if s.is_char_boundary(split) {
+            let (rest, tail) = s.split_at(split);
+            if tail.eq_ignore_ascii_case(symbol) {
+                return Some(rest);
+            }
+        }
+    }
+    None
+}
+
+fn trim_sign<'a>(s: &'a str, neg: &mut bool) -> &'a str {
+    if let Some(rest) = s.strip_prefix('-') {
+        *neg = !*neg;
+        rest.trim_start()
+    } else if let Some(rest) = s.strip_prefix('+') {
+        rest.trim_start()
+    } else {
+        s
+    }
+}
+
+/// A number written with a locale's grouping and decimal marks, such as `2.400,50`.
+fn parse_local_number(s: &str, group: char, decimal: char) -> Option<f64> {
+    let s = s.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let mut parts = s.split(decimal);
+    let whole = parts.next()?;
+    let frac = match parts.next() {
+        Some("") => return None,
+        Some(frac) => frac,
+        None => "",
+    };
+    if parts.next().is_some() || !frac.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let groups: Vec<&str> = whole.split(group).collect();
+    if groups
+        .iter()
+        .any(|g| g.is_empty() || !g.chars().all(|c| c.is_ascii_digit()))
+    {
+        return None;
+    }
+    if groups.len() > 1 && (groups[0].len() > 3 || groups[1..].iter().any(|g| g.len() != 3)) {
+        return None;
+    }
+    let mut number = groups.concat();
+    if !frac.is_empty() {
+        number.push('.');
+        number.push_str(frac);
+    }
+    number.parse().ok()
+}
+
+/// A number with a currency symbol, in the system locale or with an explicit `Rp` or `$`.
+fn parse_money(input: &str, money: &Money) -> Option<f64> {
+    let mut s = input.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let mut negative = false;
+    s = trim_sign(s, &mut negative);
+    let mut used: Option<&str> = None;
+    for symbol in [money.symbol, "Rp", "$"] {
+        if let Some(rest) = symbol_prefix(s, symbol) {
+            s = trim_sign(rest.trim_start(), &mut negative);
+            used = Some(symbol);
+            break;
+        }
+    }
+    if used.is_none() {
+        for symbol in [money.symbol, "Rp", "$"] {
+            if let Some(rest) = symbol_suffix(s, symbol) {
+                let trimmed = rest.trim_end();
+                if !trimmed.is_empty() {
+                    s = trimmed;
+                    used = Some(symbol);
+                    break;
+                }
+            }
+        }
+    }
+    let used = used?;
+    let value = if used.eq_ignore_ascii_case("Rp") {
+        parse_local_number(s, Money::IDR.group, Money::IDR.decimal)?
+    } else if used.eq_ignore_ascii_case("$") {
+        parse_number(s)?
+    } else if used.eq_ignore_ascii_case(money.symbol) {
+        parse_local_number(s, money.group, money.decimal)?
+    } else {
+        return None;
+    };
+    Some(if negative { -value } else { value })
 }
 
 /// A plain or comma-grouped decimal. `1,2` and `inf` are not numbers.
@@ -356,13 +476,7 @@ pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
                 }
             }
         },
-        Format::Currency => {
-            let s = grouped(n, places(2));
-            match s.strip_prefix('-') {
-                Some(s) => format!("-${s}"),
-                None => format!("${s}"),
-            }
-        }
+        Format::Currency => Money::system().format(n, places(2)),
         Format::Percent => {
             let p = n * 100.0;
             match decimals {

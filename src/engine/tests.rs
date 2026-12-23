@@ -33,6 +33,10 @@ fn shown(s: &Sheet, p: &str) -> String {
     calc(s).display(s, pos(p))
 }
 
+fn money(n: f64) -> String {
+    crate::money::Money::system().format(n, 2)
+}
+
 /// What a formula shows on its own, or beside a small table of data.
 fn show(formula: &str) -> String {
     let s = sheet(&[
@@ -237,12 +241,13 @@ fn dates_are_serial_numbers() {
 #[test]
 fn loan_functions_match_published_figures() {
     // A 30-year, $400,000 mortgage at 6.5%.
+    let m = money;
     check(&[
-        ("=PMT(6.5%/12,360,400000)", "-$2,528.27"),
-        ("=PMT(0,10,1000)", "-$100.00"),
-        ("=FV(5%,10,-100)", "$1,257.79"),
-        ("=PV(5%,10,-100)", "$772.17"),
-        ("=NPV(10%,-10000,3000,4200,6800)", "$1,188.44"),
+        ("=PMT(6.5%/12,360,400000)", &m(-2528.27)),
+        ("=PMT(0,10,1000)", &m(-100.0)),
+        ("=FV(5%,10,-100)", &m(1257.79)),
+        ("=PV(5%,10,-100)", &m(772.17)),
+        ("=NPV(10%,-10000,3000,4200,6800)", &m(1188.44)),
     ]);
 }
 
@@ -262,23 +267,27 @@ fn every_listed_function_is_implemented() {
 
 #[test]
 fn typed_text_becomes_the_value_it_looks_like() {
+    let m = money;
     for (input, want) in [
-        ("$1,200", "$1,200.00"),
-        ("-$5.5", "-$5.50"),
-        ("12.5%", "12.5%"),
-        ("1,234.5", "1,234.5"),
-        ("007", "7"),
-        ("'007", "007"),
-        ("1e3", "1000"),
-        ("true", "TRUE"),
-        ("2026-03-09", "Mar 9, 2026"),
-        ("3/9/26", "Mar 9, 2026"),
-        ("9 March 2026", "Mar 9, 2026"),
-        ("2026-02-30", "2026-02-30"),
-        ("1,2", "1,2"),
-        ("inf", "inf"),
-        ("555-1234", "555-1234"),
-        ("12345678901", "12345678901"),
+        ("$1,200", m(1200.0)),
+        ("-$5.5", m(-5.5)),
+        ("Rp2.400", m(2400.0)),
+        ("Rp1.200,50", m(1200.5)),
+        ("-Rp5,5", m(-5.5)),
+        ("12.5%", "12.5%".into()),
+        ("1,234.5", "1,234.5".into()),
+        ("007", "7".into()),
+        ("'007", "007".into()),
+        ("1e3", "1000".into()),
+        ("true", "TRUE".into()),
+        ("2026-03-09", "Mar 9, 2026".into()),
+        ("3/9/26", "Mar 9, 2026".into()),
+        ("9 March 2026", "Mar 9, 2026".into()),
+        ("2026-02-30", "2026-02-30".into()),
+        ("1,2", "1,2".into()),
+        ("inf", "inf".into()),
+        ("555-1234", "555-1234".into()),
+        ("12345678901", "12345678901".into()),
     ] {
         assert_eq!(
             shown(&sheet(&[("A1", input)]), "A1"),
@@ -316,8 +325,8 @@ fn results_take_the_format_of_what_they_total() {
         ("B2", "=B1+7"),
         ("B3", "=B2-B1"),
     ]);
-    assert_eq!(shown(&s, "A3"), "$40.00");
-    assert_eq!(shown(&s, "A4"), "$4.00", "through another formula");
+    assert_eq!(shown(&s, "A3"), money(40.0));
+    assert_eq!(shown(&s, "A4"), money(4.0), "through another formula");
     assert_eq!(
         shown(&s, "A5"),
         "0.3333333333",

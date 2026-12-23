@@ -10,7 +10,6 @@ use std::time::Duration;
 use rune::{AppHandle, MessageButton, MessageDialog, Tx};
 
 use crate::app::App;
-use crate::connect;
 
 const RELEASES: &str = "https://github.com/taylorotwell/tables/releases";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -146,7 +145,10 @@ fn parts(version: &str) -> Option<[u32; 3]> {
 /// Downloads a version, makes sure it's really Tables, and swaps it in.
 fn replace(version: &str) -> Result<(), String> {
     let bundle = bundle().ok_or("Tables isn’t running from an app.")?;
-    connect::check_installed(&bundle.to_string_lossy())?;
+    let path = bundle.to_string_lossy();
+    if path.contains("/AppTranslocation/") || path.starts_with("/Volumes/") {
+        return Err("Move tablenote to your Applications folder first, then open it again".into());
+    }
     // Beside the app, so that the swap is only a rename.
     let work = bundle.with_file_name(".Tables-update");
     fs::remove_dir_all(&work).ok();

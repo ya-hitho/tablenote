@@ -7,6 +7,10 @@ use crate::app::App;
 use crate::engine::Pos;
 use crate::store::{self, Doc};
 
+fn money(n: f64) -> String {
+    crate::money::Money::system().format(n, 2)
+}
+
 struct Window {
     rt: Runtime<App>,
 }
@@ -161,7 +165,7 @@ fn a_table_fills_in_from_the_keyboard_alone() {
     let mut w = Window::blank();
     w.keys("Item\tCost\nTea\t$4.50\nCake\t$6\nTotal\t=sum(b2:b3\n");
     assert_eq!(w.input("B4"), "=SUM(B2:B3)");
-    assert_eq!(w.shown("B4"), "$10.50");
+    assert_eq!(w.shown("B4"), money(10.5));
     // Return went back to the column the row began in.
     assert_eq!(w.selected(), "A5");
 }
@@ -248,7 +252,7 @@ fn rows_from_another_app_paste_as_cells() {
             w.input("B3"),
             w.shown("C3").as_str()
         ),
-        ("Name", "Paid", "Sam", "$12.00")
+        ("Name", "Paid", "Sam", money(12.0).as_str())
     );
     assert_eq!(w.selected(), "B2:C3");
 }
@@ -606,7 +610,7 @@ mod agent {
                 ]}),
             )
             .unwrap();
-        assert_eq!(made["results"]["D4"], "$542.00");
+        assert_eq!(made["results"]["D4"], money(542.0).as_str());
         // The person's half-typed cell is as they left it.
         assert_eq!(w.rt.state.input.text, "mine");
         assert_eq!(w.rt.state.docs[0].title, "Trip");
@@ -620,7 +624,7 @@ mod agent {
         let read = w
             .agent("read_table", json!({"table": id, "range": "B2:D2"}))
             .unwrap();
-        assert_eq!(read["rows"], json!([["$120.00", "3", "$360.00"]]));
+        assert_eq!(read["rows"], json!([[money(120.0), "3", money(360.0)]]));
         assert_eq!(read["inputs"], json!({"B2": "$120", "D2": "=B2*C2"}));
     }
 
@@ -770,66 +774,4 @@ mod agent {
         );
         std::fs::remove_dir_all(&dir).ok();
     }
-}
-
-#[cfg(unix)]
-#[test]
-fn a_press_connects_an_installed_app_and_another_disconnects_it() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
-    let home = std::env::temp_dir().join(format!("tablenote-connect-{}", std::process::id()));
-    std::fs::remove_dir_all(&home).ok();
-    std::fs::create_dir_all(&home).unwrap();
-
-    #[cfg(target_os = "macos")]
-    let (settings, apps) = {
-        let plist = |app: &str, id: &str| {
-            let dir = home.join("Applications").join(app).join("Contents");
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("Info.plist"), format!("<string>{id}</string>")).unwrap();
-        };
-        plist("Claude.app", "com.anthropic.claudefordesktop");
-        plist("ChatGPT.app", "com.openai.chat");
-        let settings = home.join("Library/Application Support/Claude/claude_desktop_config.json");
-        (settings, vec![home.join("Applications")])
-    };
-    #[cfg(not(target_os = "macos"))]
-    let (settings, apps) = (home.join(".claude.json"), Vec::new());
-
-    // A linked settings file that only its owner can read.
-    let kept = home.join("dotfiles.json");
-    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    std::fs::write(&kept, "{}").unwrap();
-    std::fs::set_permissions(&kept, PermissionsExt::from_mode(0o600)).unwrap();
-    symlink(&kept, &settings).unwrap();
-
-    let mut w = Window::open();
-    let connect = crate::connect::Connect::new(home.clone(), apps, "/Apps/tablenote".into());
-    w.rt.update(|app, _| app.connect = connect);
-    w.rt.update(|app, tx| {
-        app.command("agents", tx);
-    });
-    w.frames(3);
-    #[cfg(target_os = "macos")]
-    assert!(
-        w.rt.find("connect-ChatGPT").is_none(),
-        "the older app has no servers"
-    );
-
-    w.click("connect-Claude");
-    let saved: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
-    assert_eq!(
-        saved["mcpServers"]["tablenote"],
-        serde_json::json!({"command": "/Apps/tablenote", "args": ["mcp"]})
-    );
-    assert!(settings.is_symlink());
-    let mode = std::fs::metadata(&kept).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
-
-    w.frames(40);
-    w.click("connect-Claude");
-    let saved: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
-    assert!(saved["mcpServers"].get("tablenote").is_none());
-    std::fs::remove_dir_all(&home).ok();
 }

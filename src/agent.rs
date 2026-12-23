@@ -43,9 +43,9 @@ pub fn tools() -> Vec<Json> {
     let rows = json!({
         "type": "array",
         "items": {"type": "array", "items": {"type": ["string", "number", "boolean", "null"]}},
-        "description": "Rows of cells, entered as if typed. \"=SUM(B2:B9)\" is a formula; \"$1,200\", \
-            \"12%\" and \"2026-03-01\" also set the cell's format. Start text with ' to keep it as \
-            text. null leaves a cell as it is and \"\" empties it."
+        "description": "Rows of cells, entered as if typed. \"=SUM(B2:B9)\" is a formula; \"Rp1.200\", \
+            \"$1,200\", \"12%\" and \"2026-03-01\" also set the cell's format. Start text with ' to \
+            keep it as text. null leaves a cell as it is and \"\" empties it."
     });
     let named = Tint::ALL.map(Tint::name).join(", ");
     let tint = |what: &str| {

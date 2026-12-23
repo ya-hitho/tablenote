@@ -63,18 +63,18 @@ fn budget() -> Sheet {
             ],
             &[
                 "Rent",
-                "$2,400",
-                "$2,400",
+                "2400",
+                "2400",
                 "=B2-C2",
                 "=C2/B2",
                 "",
                 "Take-home pay",
-                "$6,800",
+                "6800",
             ],
             &[
                 "Groceries",
-                "$650",
-                "$583.42",
+                "650",
+                "583.42",
                 "=B3-C3",
                 "=C3/B3",
                 "",
@@ -83,8 +83,8 @@ fn budget() -> Sheet {
             ],
             &[
                 "Dining out",
-                "$300",
-                "$352.80",
+                "300",
+                "352.80",
                 "=B4-C4",
                 "=C4/B4",
                 "",
@@ -93,8 +93,8 @@ fn budget() -> Sheet {
             ],
             &[
                 "Utilities",
-                "$220",
-                "$241.10",
+                "220",
+                "241.10",
                 "=B5-C5",
                 "=C5/B5",
                 "",
@@ -103,18 +103,18 @@ fn budget() -> Sheet {
             ],
             &[
                 "Internet",
-                "$75",
-                "$75",
+                "75",
+                "75",
                 "=B6-C6",
                 "=C6/B6",
                 "",
                 "Over budget",
                 "=COUNTIF(D2:D10,\"<0\")",
             ],
-            &["Transport", "$180", "$121.50", "=B7-C7", "=C7/B7"],
-            &["Subscriptions", "$64", "$58.97", "=B8-C8", "=C8/B8"],
-            &["Health", "$150", "$40", "=B9-C9", "=C9/B9"],
-            &["Fun", "$250", "$187.25", "=B10-C10", "=C10/B10"],
+            &["Transport", "180", "121.50", "=B7-C7", "=C7/B7"],
+            &["Subscriptions", "64", "58.97", "=B8-C8", "=C8/B8"],
+            &["Health", "150", "40", "=B9-C9", "=C9/B9"],
+            &["Fun", "250", "187.25", "=B10-C10", "=C10/B10"],
             &[
                 "Total",
                 "=SUM(B2:B10)",
@@ -126,6 +126,8 @@ fn budget() -> Sheet {
         &[132.0, 100.0, 100.0, 100.0, 76.0, 36.0, 124.0, 104.0],
     );
     head(&mut s, 5);
+    s.restyle(area(1, 1, 3, 10), |st| st.format = Format::Currency);
+    s.restyle(area(7, 1, 7, 3), |st| st.format = Format::Currency);
     s.restyle(area(6, 0, 7, 0), |st| {
         st.bold = true;
         st.fill = Some(Tint::Green);
@@ -158,45 +160,46 @@ fn trip() -> Sheet {
                 "Apr 10, 2027",
                 "Flight to Lisbon",
                 "TAP 204",
-                "$612",
+                "612",
                 "Booked",
             ],
             &[
                 "Apr 11, 2027",
                 "Tile museum and lunch",
                 "Museu do Azulejo",
-                "$48",
+                "48",
                 "Booked",
             ],
             &[
                 "Apr 12, 2027",
                 "Day trip to Sintra",
                 "Rossio station",
-                "$95",
+                "95",
                 "To book",
             ],
             &[
                 "Apr 13, 2027",
                 "Surf lesson",
                 "Costa da Caparica",
-                "$70",
+                "70",
                 "To book",
             ],
-            &["Apr 14, 2027", "Fado and dinner", "Alfama", "$110", "Idea"],
+            &["Apr 14, 2027", "Fado and dinner", "Alfama", "110", "Idea"],
             &[
                 "Apr 15, 2027",
                 "Train to Porto",
                 "Santa Apolónia",
-                "$38",
+                "38",
                 "To book",
             ],
-            &["Apr 18, 2027", "Flight home", "TAP 201", "$0", "Booked"],
+            &["Apr 18, 2027", "Flight home", "TAP 201", "0", "Booked"],
             &["", "", "Total", "=SUM(D2:D8)"],
             &["", "", "Per day", "=D9/(A8-A2+1)"],
         ],
         &[112.0, 188.0, 160.0, 92.0, 92.0],
     );
     head(&mut s, 5);
+    s.restyle(area(3, 1, 3, 9), |st| st.format = Format::Currency);
     s.restyle(area(3, 0, 3, 0), |st| st.align = Some(HAlign::Right));
     s.restyle(area(2, 8, 3, 8), |st| st.bold = true);
     s.restyle(area(4, 0, 4, 7), |st| st.align = Some(HAlign::Center));
@@ -228,7 +231,7 @@ fn mortgage() -> Sheet {
         ],
         [
             "Home price",
-            "$540,000",
+            "540000",
             "",
             "1",
             "=$B$8",
@@ -277,6 +280,9 @@ fn mortgage() -> Sheet {
         &rows,
         &[140.0, 112.0, 36.0, 68.0, 100.0, 100.0, 100.0, 116.0],
     );
+    for row in [1, 3, 4, 7, 8] {
+        s.restyle(area(1, row, 1, row), |st| st.format = Format::Currency);
+    }
     s.fill(area(3, 1, 3, 2), area(3, 1, 3, 24));
     s.fill(area(4, 2, 7, 2), area(4, 2, 7, 24));
     let bold = |st: &mut Style| {

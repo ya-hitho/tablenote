@@ -677,16 +677,31 @@ impl App {
         (done, all)
     }
 
+    /// Where local tables are kept, as `~/.config/tablenote`.
+    fn local_place(&self) -> String {
+        let Some(path) = self.prefs.path() else {
+            return "On This Mac".into();
+        };
+        let dir = path.parent().unwrap_or(path);
+        if let Some(home) = std::env::home_dir()
+            && let Ok(rest) = dir.strip_prefix(&home)
+        {
+            return format!("~/{}", rest.display());
+        }
+        dir.display().to_string()
+    }
+
     pub fn place(&self) -> String {
-        (self.link.dir.as_deref()).map_or_else(|| "On This Mac".into(), place)
+        (self.link.dir.as_deref()).map_or_else(|| self.local_place(), place)
     }
 
     pub fn place_menu(&self) -> PopupMenu {
         let here = self.link.dir.as_deref();
         let within = |root: &Path| here.is_some_and(|dir| dir.starts_with(root));
         let drives = drives();
+        let local = format!("On This Mac Only ({})", self.local_place());
         let mut menu = PopupMenu::new()
-            .item(PopupItem::new("local", "On This Mac Only").checked(here.is_none()))
+            .item(PopupItem::new("local", local).checked(here.is_none()))
             .separator();
         for (name, root) in &drives {
             let id = format!("drive:{}", root.display());

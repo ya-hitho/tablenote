@@ -6,13 +6,12 @@ mod actions;
 #[cfg(unix)]
 mod agent;
 mod app;
-#[cfg(unix)]
-mod connect;
 mod edit;
 mod engine;
 mod grid;
 #[cfg(unix)]
 mod mcp;
+mod money;
 mod samples;
 mod store;
 mod swipe;
@@ -88,7 +87,6 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("File", "Export CSV…", "export", "cmd+shift+e"),
         MenuItem::separator().menu("File"),
         item!("File", "Keep Tables in Folder…", "folder"),
-        item!("File", "Connect Claude or ChatGPT…", "agents"),
         item!("Format", "Bold", "bold", "cmd+b"),
         item!("Format", "Italic", "italic", "cmd+i"),
         MenuItem::separator().menu("Format"),
@@ -132,7 +130,6 @@ pub fn start() {
             #[cfg(unix)]
             {
                 mcp::listen(handle.clone());
-                connect::start(handle.clone());
                 #[cfg(target_os = "macos")]
                 update::start(handle.clone());
             }
