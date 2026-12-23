@@ -499,6 +499,42 @@ fn the_kept_header_row_resizes_from_its_corner_handle() {
 }
 
 #[test]
+fn fewer_decimals_reaches_whole_numbers() {
+    let mut w = Window::blank();
+    w.keys("300\n");
+    w.click_cell("A1");
+    w.rt.update(|app, tx| {
+        app.command("accounting", tx);
+    });
+    w.frames(1);
+    let m = Money::system();
+    assert_eq!(w.shown("A1"), m.accounting_text(300.0, 2));
+    w.rt.update(|app, tx| {
+        app.command("fewer-decimals", tx);
+    });
+    w.frames(1);
+    assert_eq!(w.shown("A1"), m.accounting_text(300.0, 1));
+    w.rt.update(|app, tx| {
+        app.command("fewer-decimals", tx);
+    });
+    w.frames(1);
+    assert_eq!(w.shown("A1"), m.accounting_text(300.0, 0));
+    assert!(!w.shown("A1").contains(m.decimal));
+    w.rt.update(|app, tx| {
+        app.command("fewer-decimals", tx);
+    });
+    w.frames(1);
+    assert_eq!(w.rt.state.sheet().style(pos("A1")).decimals, Some(0));
+    for _ in 0..3 {
+        w.rt.update(|app, tx| {
+            app.command("more-decimals", tx);
+        });
+    }
+    w.frames(1);
+    assert_eq!(w.shown("A1"), m.accounting_text(300.0, 3));
+}
+
+#[test]
 fn zoom_changes_by_five_percent_per_key_and_stays_in_range() {
     let mut w = Window::blank();
     assert_eq!(w.rt.state.zoom, 100);

@@ -63,12 +63,12 @@ fn first_row(sheet: &Sheet) -> u32 {
     u32::from(sheet.header)
 }
 
-fn gutter(app: &App) -> f32 {
-    GUTTER * zoom(app)
+fn gutter(_app: &App) -> f32 {
+    GUTTER
 }
 
-fn head_h(app: &App) -> f32 {
-    HEAD_H * zoom(app)
+fn head_h(_app: &App) -> f32 {
+    HEAD_H
 }
 
 fn pad(app: &App) -> f32 {
@@ -991,12 +991,11 @@ fn letters(app: &App, t: &Theme) -> Vec<El> {
     let mut out = Vec::new();
     let mut x = col_x(app, app.band.cols.0);
     let head = head_h(app);
-    let z = zoom(app);
     for c in app.band.cols.0..app.band.cols.1 {
         let w = col_w(app, c);
         let on = (sel.min.col..=sel.max.col).contains(&c);
         out.push(
-            heading(t, on, col_name(c), z)
+            heading(t, on, col_name(c))
                 .key(format!("col-{c}"))
                 .label(format!("Column {}", col_name(c)))
                 .absolute(x, 0.0)
@@ -1012,7 +1011,7 @@ fn letters(app: &App, t: &Theme) -> Vec<El> {
                 .hover_group()
                 .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| resize(s, d, tx, c))
                 .child(
-                    el().size(2.0, (head - 8.0 * z).max(2.0))
+                    el().size(2.0, (head - 8.0).max(2.0))
                         .radius(1.0)
                         .fill(t.accent)
                         .group_opacity(0.0, 1.0),
@@ -1022,14 +1021,14 @@ fn letters(app: &App, t: &Theme) -> Vec<El> {
     out
 }
 
-fn heading(t: &Theme, on: bool, label: String, zoom: f32) -> El {
+fn heading(t: &Theme, on: bool, label: String) -> El {
     let (ink, weight) = if on {
         (t.accent, 600.0)
     } else {
         (t.muted, 500.0)
     };
     let e = text(label)
-        .font(font(11.0 * zoom, weight))
+        .font(font(11.0, weight))
         .color(ink)
         .align(Align::Center)
         .align_y(Align::Center);
@@ -1043,13 +1042,11 @@ fn heading(t: &Theme, on: bool, label: String, zoom: f32) -> El {
 pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
     let sheet = app.sheet();
     let sel = app.sel().rect();
-    let z = zoom(app);
     let width = col_x(app, sheet.cols());
     let top = strip_height(app);
     let height = body_height(app);
     let gutter_w = gutter(app);
     let head = head_h(app);
-    let grab = (9.0 * z).clamp(5.0, 12.0);
     let rule = |x: f32, y: f32, w: f32, h: f32, c: Color| el().absolute(x, y).size(w, h).fill(c);
 
     let body = el()
@@ -1075,9 +1072,10 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
     for r in app.band.rows.0..app.band.rows.1 {
         let y = body_y(app, r);
         let h = row_height(app, r);
+        let grab = (h * 0.35).clamp(5.0, 9.0);
         let on = (sel.min.row..=sel.max.row).contains(&r);
         numbers.push(
-            heading(t, on, (r + 1).to_string(), z)
+            heading(t, on, (r + 1).to_string())
                 .key(format!("row-{r}"))
                 .label(format!("Row {}", r + 1))
                 .absolute(0.0, y)
@@ -1122,11 +1120,13 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         .child(rule(gutter_w - hair, 0.0, hair, top, t.edge));
     if sheet.header {
         let on = sel.min.row == 0;
+        let header_h = row_height(app, 0);
+        let grab = (header_h * 0.35).clamp(5.0, 9.0);
         corner = corner
             .child(
-                heading(t, on, "1".into(), z)
+                heading(t, on, "1".into())
                     .absolute(0.0, head)
-                    .size(gutter_w, row_height(app, 0)),
+                    .size(gutter_w, header_h),
             )
             .child(rule(0.0, head - hair, gutter_w, hair, t.edge))
             .child(row_handle(t, 0, top - grab, gutter_w, grab));
@@ -1204,4 +1204,26 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         })
         .child(content)
         .scroll_bars_xy(kit)
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::prefs::Prefs;
+
+    use super::*;
+
+    #[test]
+    fn zoom_scales_cells_but_not_header_chrome() {
+        let mut app = App::with(Prefs::memory());
+        app.zoom = 200;
+        assert_eq!(gutter(&app), GUTTER);
+        assert_eq!(head_h(&app), HEAD_H);
+        assert_eq!(col_w(&app, 0), app.sheet().width(0) * 2.0);
+        assert_eq!(row_height(&app, 0), app.sheet().row_height(0) * 2.0);
+        app.zoom = 50;
+        assert_eq!(gutter(&app), GUTTER);
+        assert_eq!(head_h(&app), HEAD_H);
+        assert_eq!(col_w(&app, 0), app.sheet().width(0) * 0.5);
+        assert_eq!(row_height(&app, 0), app.sheet().row_height(0) * 0.5);
+    }
 }

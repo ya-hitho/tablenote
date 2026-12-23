@@ -8,6 +8,7 @@ use crate::engine::{
     Cell, Format, HAlign, Pos, Rect, Splice, Style, Tint, Value, col_name, delimited,
 };
 use crate::grid;
+use crate::money::Money;
 use crate::store::Selection;
 
 impl App {
@@ -287,12 +288,22 @@ impl App {
     }
 
     fn decimals(&mut self, by: i8, tx: &mut Tx) {
-        // Step from what the active cell shows now.
+        let style = self.style();
+        let format = self.shown_format();
         let shown = self.calc.display(self.sheet(), self.sel().active);
-        let places = shown
-            .split_once('.')
-            .map_or(0, |(_, f)| f.bytes().take_while(u8::is_ascii_digit).count());
-        let next = (places as i8 + by).clamp(0, 10) as u8;
+        // Currency and accounting use the locale's decimal mark; the other formats use a dot.
+        let mark = match format {
+            Format::Currency | Format::Accounting => Money::system().decimal,
+            _ => '.',
+        };
+        let places = match style.decimals {
+            Some(d) => d,
+            None => shown
+                .rsplit_once(mark)
+                .map_or(0, |(_, f)| f.bytes().take_while(u8::is_ascii_digit).count())
+                as u8,
+        };
+        let next = (i16::from(places) + i16::from(by)).clamp(0, 10) as u8;
         self.restyle(tx, move |st| st.decimals = Some(next));
     }
 
