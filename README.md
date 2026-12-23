@@ -13,7 +13,7 @@ tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](h
 - View zoom from 50% to 200% in 5% steps with `Ctrl+=`, `Ctrl+-` and `Ctrl+0`. Zoom scales cells only; the column and row headers keep their size.
 - Sorting, filling, and undo.
 - CSV import and export.
-- Multiple directories at once: keep tables in the local default and any number of folders or cloud drives such as Dropbox, Nextcloud, ownCloud, Google Drive, pCloudDrive or Proton Drive. Selecting a directory from the storage menu shows only that directory's tables and sets where new tables go. Each table belongs to one directory.
+- Multiple directories at once: keep tables in the local default, any number of local folders or mounted cloud drives such as Dropbox, Nextcloud, ownCloud, Google Drive, pCloudDrive or Proton Drive, and any rclone remote configured on Linux (Google Drive, OneDrive, Dropbox, SFTP, S3 and others). Selecting a directory from the storage menu shows only that directory's tables and sets where new tables go. Each table belongs to one directory.
 - Move or copy any table to another directory from its list context menu or the More menu. Moving the open table follows it to the new directory; copying creates a separate table there. Tables in other directories stay hidden until that directory is selected.
 - Pin tables to keep them at the top of their directory in a Pinned section. Pin or unpin from a table's context menu or the More menu; the pin state stays with the table and syncs with its file.
 - A built-in MCP server, so you can modify tables from Claude Code, Codex or another MCP client.
@@ -33,7 +33,7 @@ tablenote uses Wayland or X11 through Rune. Install the runtime libraries, a Vul
 
 ```bash
 sudo pacman -S --needed libxkbcommon wayland vulkan-icd-loader vulkan-radeon \
-  xdg-desktop-portal xdg-desktop-portal-hyprland
+  xdg-desktop-portal xdg-desktop-portal-hyprland rclone
 scripts/install-linux.sh
 ```
 
@@ -46,6 +46,12 @@ Settings and the tables live under `~/.config/tablenote/`. You can also run tabl
 ```bash
 cargo run -- --snap tablenote.png
 ```
+
+### Remote directories with rclone
+
+tablenote on Linux connects remote directories through [rclone](https://rclone.org). Configure a remote once with `rclone config`, then open the storage menu at the bottom of the sidebar and choose **Add rclone Remote**. Pick the remote from the submenu.
+
+tablenote keeps the remote's tables in `Tables` on the remote root, creating it on first use. If the remote root already holds `.table` files, tablenote uses the root instead. The remote's tables sync in the background like any local directory, and table moves, copies and pins work across remotes. `rclone listremotes` shows the remotes that appear in the menu.
 
 ## Connecting Your Agents
 

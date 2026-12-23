@@ -9,10 +9,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant};
 
 use rune::{AppHandle, PopupItem, PopupMenu, Tx};
+use serde::Deserialize;
 
 use crate::app::App;
 use crate::store::{self, Saved};
@@ -24,6 +27,10 @@ const TICK: Duration = Duration::from_secs(2);
 const SETTLE: Duration = Duration::from_millis(700);
 /// How long quitting waits for the last edits to reach the folder.
 const FLUSH: Duration = Duration::from_secs(2);
+/// How often an rclone remote directory is checked for changes.
+const REMOTE_TICK: Duration = Duration::from_secs(15);
+/// rclone directory paths in prefs and table assignments start with this.
+const RCLONE_PREFIX: &str = "rclone:";
 
 /// What each table held, as a hash, when this Mac and the folder last agreed.
 pub type Synced = BTreeMap<String, u64>;
@@ -53,6 +60,8 @@ enum Msg {
     Saved(Vec<Snapshot>),
     /// Add this folder, or a new one inside it.
     Choose(PathBuf),
+    /// Add an rclone remote, with its tables in `Tables` unless its root already has tables.
+    ChooseRclone(String),
     /// Write what can be written now.
     Flush(Sender<()>),
 }
@@ -86,7 +95,7 @@ enum To {
     Remove,
 }
 
-type Stamp = (Option<SystemTime>, u64);
+type Stamp = (String, u64);
 
 /// The worker's side: what it has seen in the folder.
 #[derive(Default)]
@@ -96,6 +105,8 @@ pub struct Syncer {
     files: BTreeMap<String, (Stamp, Option<Saved>)>,
     synced: Synced,
     trouble: Option<String>,
+    /// When a remote directory was last checked.
+    last_remote: Option<Instant>,
     /// There is more to do without waiting for a change.
     pub again: bool,
 }
@@ -112,12 +123,13 @@ impl Syncer {
     /// Compares the folder with the app's tables, and writes what changed here. Returns what the
     /// app has to do, if anything. `now` skips waiting for a changed folder to hold still.
     pub fn round(&mut self, snap: &Snapshot, now: bool) -> Option<Work> {
+        let force = now || self.again;
         self.again = false;
         let before = (self.synced.clone(), self.trouble.clone());
-        let changes = match self.compare(snap, now) {
+        let changes = match self.compare(snap, now, force) {
             Ok(changes) => changes,
             Err(e) => {
-                self.trouble = Some(explain(&e).into());
+                self.trouble = Some(explain(&e));
                 Vec::new()
             }
         };
@@ -130,8 +142,19 @@ impl Syncer {
         })
     }
 
-    fn compare(&mut self, snap: &Snapshot, now: bool) -> io::Result<Vec<Change>> {
-        let found = scan(&snap.dir)?;
+    fn compare(&mut self, snap: &Snapshot, now: bool, force: bool) -> io::Result<Vec<Change>> {
+        let remote = rclone_spec(&snap.dir).is_some();
+        if remote && !force
+            && self
+                .last_remote
+                .is_some_and(|at| at.elapsed() < REMOTE_TICK)
+        {
+            return Ok(Vec::new());
+        }
+        if remote {
+            self.last_remote = Some(Instant::now());
+        }
+        let found = target_scan(&snap.dir)?;
         if found != self.seen {
             self.seen = found;
             if !now {
@@ -206,7 +229,7 @@ impl Syncer {
         // After the writes, so the folder is never empty in between.
         for id in gone {
             if self.unchanged(&snap.dir, &id) {
-                std::fs::remove_file(file(&snap.dir, &id))?;
+                target_remove(&snap.dir, &name(&id))?;
                 self.seen.remove(&name(&id));
                 self.files.remove(&id);
                 self.synced.remove(&id);
@@ -232,7 +255,7 @@ impl Syncer {
             // A file iCloud has yet to download, as macOS 13 shows it.
             if let Some(id) = name.strip_prefix('.') {
                 let id = id.split('.').next().unwrap_or_default();
-                files.insert(id.to_string(), (*stamp, None));
+                files.insert(id.to_string(), (stamp.clone(), None));
                 continue;
             }
             let id = stem(name);
@@ -240,8 +263,8 @@ impl Syncer {
             let entry = kept
                 .filter(|(s, f)| s == stamp && f.is_some())
                 .unwrap_or_else(|| {
-                    let text = std::fs::read_to_string(dir.join(name)).ok();
-                    (*stamp, text.as_deref().and_then(Saved::parse))
+                    let text = target_read(dir, name).ok();
+                    (stamp.clone(), text.as_deref().and_then(Saved::parse))
                 });
             files.insert(id.to_string(), entry);
         }
@@ -252,24 +275,22 @@ impl Syncer {
     /// of their own. Every Mac picks the same name, so they don't each make one.
     fn adopt_strays(&mut self, dir: &Path) -> io::Result<bool> {
         let mut any = false;
-        for name in self.seen.keys().filter(|n| !n.starts_with('.')) {
-            let was = stem(name);
+        for filename in self.seen.keys().filter(|n| !n.starts_with('.')) {
+            let was = stem(filename);
             let id = tidy_id(was);
             if id == was || id.is_empty() {
                 continue;
             }
-            let from = dir.join(name);
-            let Some(mut saved) =
-                (std::fs::read_to_string(&from).ok()).and_then(|t| Saved::parse(&t))
+            let Some(mut saved) = target_read(dir, filename).ok().and_then(|t| Saved::parse(&t))
             else {
                 continue;
             };
-            let to = file(dir, &id);
-            if !to.exists() {
+            let to = name(&id);
+            if target_stamp(dir, &to).is_err() {
                 saved.title = copy_title(&saved.title);
-                write_whole(&to, saved.json().as_bytes())?;
+                target_write(dir, &to, saved.json().as_bytes())?;
             }
-            std::fs::remove_file(&from)?;
+            target_remove(dir, filename)?;
             any = true;
         }
         Ok(any)
@@ -277,7 +298,7 @@ impl Syncer {
 
     /// Whether a file is still as it was when compared.
     fn unchanged(&mut self, dir: &Path, id: &str) -> bool {
-        let same = stamp(&file(dir, id)).ok().as_ref() == self.seen.get(&name(id));
+        let same = target_stamp(dir, &name(id)).ok().as_ref() == self.seen.get(&name(id));
         self.again |= !same;
         same
     }
@@ -295,10 +316,10 @@ impl Syncer {
         if !self.unchanged(dir, id) {
             return Ok(());
         }
-        let path = file(dir, id);
-        write_whole(&path, json.as_bytes())?;
-        let stamp = stamp(&path)?;
-        self.seen.insert(name(id), stamp);
+        let filename = name(id);
+        target_write(dir, &filename, json.as_bytes())?;
+        let stamp = target_stamp(dir, &filename)?;
+        self.seen.insert(filename, stamp.clone());
         self.files.insert(id.into(), (stamp, Saved::parse(json)));
         self.synced.insert(id.into(), hash);
         Ok(())
@@ -321,16 +342,25 @@ fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .inspect_err(|_| drop(std::fs::remove_file(&part)))
 }
 
+#[cfg(test)]
 fn file(dir: &Path, id: &str) -> PathBuf {
     dir.join(name(id))
 }
 
 fn stamp(path: &Path) -> io::Result<Stamp> {
     let meta = std::fs::metadata(path)?;
-    Ok((meta.modified().ok(), meta.len()))
+    Ok((format!("{:?}", meta.modified().ok()), meta.len()))
 }
 
-/// The table files in a folder.
+/// Whether a file name is a table file (or an iCloud placeholder for one).
+fn is_table_name(name: &str) -> bool {
+    match name.strip_prefix('.') {
+        Some(rest) => rest.ends_with(&format!(".{EXT}.icloud")),
+        None => name.ends_with(&format!(".{EXT}")),
+    }
+}
+
+/// The table files in a local folder.
 fn scan(dir: &Path) -> io::Result<BTreeMap<String, Stamp>> {
     let mut found = BTreeMap::new();
     for entry in std::fs::read_dir(dir)? {
@@ -338,15 +368,221 @@ fn scan(dir: &Path) -> io::Result<BTreeMap<String, Stamp>> {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        let table = match name.strip_prefix('.') {
-            Some(rest) => rest.ends_with(&format!(".{EXT}.icloud")),
-            None => name.ends_with(&format!(".{EXT}")),
-        };
-        if table && let Ok(stamp) = stamp(&entry.path()) {
+        if is_table_name(&name) && let Ok(stamp) = stamp(&entry.path()) {
             found.insert(name, stamp);
         }
     }
     Ok(found)
+}
+
+/// The rclone remote spec (`remote:path`) a directory stands for, if it is remote.
+fn rclone_spec(dir: &Path) -> Option<String> {
+    dir.to_str()
+        .and_then(|s| s.strip_prefix(RCLONE_PREFIX))
+        .map(str::to_string)
+}
+
+fn rclone_dir(spec: &str) -> PathBuf {
+    PathBuf::from(format!("{RCLONE_PREFIX}{spec}"))
+}
+
+/// The path of file `name` inside a remote directory spec.
+fn rclone_file(spec: &str, name: &str) -> String {
+    let base = spec.trim_end_matches('/');
+    if base.ends_with(':') {
+        format!("{base}{name}")
+    } else {
+        format!("{base}/{name}")
+    }
+}
+
+/// Names an rclone remote directory for the directory list.
+fn rclone_label(spec: &str) -> String {
+    let (remote, path) = spec.split_once(':').unwrap_or((spec, ""));
+    let path = path.trim_matches('/');
+    if path.is_empty() || path.eq_ignore_ascii_case("Tables") {
+        remote.to_string()
+    } else if let Some(parent) = path.strip_suffix("/Tables") {
+        format!("{remote}:{parent}")
+    } else {
+        format!("{remote}:{path}")
+    }
+}
+
+/// The configured rclone remote names, such as `gdrive` from `gdrive:`.
+fn rclone_remotes() -> Vec<String> {
+    let Ok(output) = rclone_command().arg("listremotes").output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.trim().strip_suffix(':'))
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+#[cfg(test)]
+static TEST_RCLONE_CONFIG: std::sync::Mutex<Option<PathBuf>> =
+    std::sync::Mutex::new(None);
+
+fn rclone_command() -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new("rclone");
+    #[cfg(test)]
+    if let Ok(config) = TEST_RCLONE_CONFIG.lock()
+        && let Some(path) = config.as_ref()
+    {
+        cmd.arg("--config").arg(path);
+    }
+    cmd
+}
+
+fn rclone_output(args: &[&str]) -> io::Result<Output> {
+    let output = rclone_command()
+        .args(args)
+        .output()
+        .map_err(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                io::Error::other("Rclone is not installed")
+            } else {
+                e
+            }
+        })?;
+    if output.status.success() {
+        Ok(output)
+    } else {
+        Err(rclone_failure(&output))
+    }
+}
+
+fn rclone_failure(output: &Output) -> io::Error {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let detail = stderr
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("rclone failed")
+        .trim();
+    let detail = if detail.chars().count() > 120 {
+        format!("{}…", detail.chars().take(119).collect::<String>())
+    } else {
+        detail.to_string()
+    };
+    let lower = stderr.to_lowercase();
+    let kind = if lower.contains("not found")
+        || lower.contains("doesn't exist")
+        || lower.contains("does not exist")
+        || lower.contains("no such file")
+    {
+        io::ErrorKind::NotFound
+    } else if lower.contains("permission") || lower.contains("forbidden") {
+        io::ErrorKind::PermissionDenied
+    } else {
+        io::ErrorKind::Other
+    };
+    io::Error::new(kind, format!("Rclone: {detail}"))
+}
+
+#[derive(Deserialize)]
+struct RcloneEntry {
+    #[serde(rename = "Name")]
+    name: String,
+    #[serde(rename = "Size", default)]
+    size: u64,
+    #[serde(rename = "ModTime", default)]
+    mod_time: String,
+    #[serde(rename = "IsDir", default)]
+    is_dir: bool,
+}
+
+fn rclone_entry_stamp(entry: &RcloneEntry) -> Stamp {
+    (entry.mod_time.clone(), entry.size)
+}
+
+fn rclone_list(spec: &str) -> io::Result<Vec<RcloneEntry>> {
+    let out = rclone_output(&["lsjson", "--max-depth", "1", "--files-only", spec])?;
+    serde_json::from_slice(&out.stdout)
+        .map_err(|e| io::Error::other(format!("Rclone: unreadable listing: {e}")))
+}
+
+fn rclone_stat(spec: &str) -> io::Result<Stamp> {
+    let out = rclone_output(&["lsjson", "--stat", spec])?;
+    let entry: RcloneEntry = serde_json::from_slice(&out.stdout)
+        .map_err(|e| io::Error::other(format!("Rclone: unreadable file details: {e}")))?;
+    Ok(rclone_entry_stamp(&entry))
+}
+
+fn rclone_upload_path() -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "tablenote-rclone-{}-{n}.tmp",
+        std::process::id()
+    ))
+}
+
+/// Reads, writes and lists a directory, whether local or an rclone remote.
+fn target_scan(dir: &Path) -> io::Result<BTreeMap<String, Stamp>> {
+    let Some(spec) = rclone_spec(dir) else {
+        return scan(dir);
+    };
+    let mut found = BTreeMap::new();
+    for entry in rclone_list(&spec)? {
+        if !entry.is_dir && is_table_name(&entry.name) {
+            found.insert(entry.name.clone(), rclone_entry_stamp(&entry));
+        }
+    }
+    Ok(found)
+}
+
+fn target_stamp(dir: &Path, name: &str) -> io::Result<Stamp> {
+    if let Some(spec) = rclone_spec(dir) {
+        rclone_stat(&rclone_file(&spec, name))
+    } else {
+        stamp(&dir.join(name))
+    }
+}
+
+fn target_read(dir: &Path, name: &str) -> io::Result<String> {
+    if let Some(spec) = rclone_spec(dir) {
+        let out = rclone_output(&["cat", &rclone_file(&spec, name)])?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        std::fs::read_to_string(dir.join(name))
+    }
+}
+
+fn target_write(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let Some(spec) = rclone_spec(dir) else {
+        return write_whole(&dir.join(name), bytes);
+    };
+    let temp = rclone_upload_path();
+    std::fs::write(&temp, bytes)?;
+    let dest = rclone_file(&spec, name);
+    let result = rclone_output(&["copyto", "--ignore-times", &temp.to_string_lossy(), &dest]);
+    drop(std::fs::remove_file(&temp));
+    result.map(|_| ())
+}
+
+fn target_remove(dir: &Path, name: &str) -> io::Result<()> {
+    if let Some(spec) = rclone_spec(dir) {
+        rclone_output(&["deletefile", &rclone_file(&spec, name)]).map(|_| ())
+    } else {
+        std::fs::remove_file(dir.join(name))
+    }
+}
+
+fn target_rename(dir: &Path, from: &str, to: &str) -> io::Result<()> {
+    if let Some(spec) = rclone_spec(dir) {
+        let (from, to) = (rclone_file(&spec, from), rclone_file(&spec, to));
+        rclone_output(&["moveto", &from, &to]).map(|_| ())
+    } else {
+        std::fs::rename(dir.join(from), dir.join(to))
+    }
 }
 
 fn tidy_id(stem: &str) -> String {
@@ -371,12 +607,19 @@ fn hash(saved: &Saved) -> u64 {
     })
 }
 
-fn explain(e: &io::Error) -> &'static str {
+fn explain(e: &io::Error) -> String {
     match e.kind() {
-        io::ErrorKind::NotFound => "Folder not found",
-        io::ErrorKind::PermissionDenied => "No permission for this folder",
-        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "The disk is full",
-        _ => "Can’t use this folder right now",
+        io::ErrorKind::NotFound => "Folder not found".into(),
+        io::ErrorKind::PermissionDenied => "No permission for this folder".into(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "The disk is full".into(),
+        _ => {
+            let message = e.to_string();
+            if message.starts_with("Rclone") {
+                message
+            } else {
+                "Can’t use this folder right now".into()
+            }
+        }
     }
 }
 
@@ -394,6 +637,19 @@ fn settle_on(dir: &Path) -> io::Result<PathBuf> {
     let dir = if already { dir } else { dir.join("Tables") };
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+/// The remote directory tables go in when a person picks rclone remote `remote`: the remote's
+/// root when it already holds tables, otherwise a `Tables` folder there.
+fn settle_on_rclone(remote: &str) -> io::Result<PathBuf> {
+    let root_spec = format!("{remote}:");
+    let root = rclone_dir(&root_spec);
+    if !target_scan(&root)?.is_empty() {
+        return Ok(root);
+    }
+    let spec = format!("{remote}:Tables");
+    rclone_output(&["mkdir", &spec])?;
+    Ok(rclone_dir(&spec))
 }
 
 fn in_cloud_storage(dir: &Path) -> bool {
@@ -475,6 +731,9 @@ fn drives() -> Vec<(String, PathBuf)> {
 
 /// What to call the place a folder is in.
 fn place(dir: &Path) -> String {
+    if let Some(spec) = rclone_spec(dir) {
+        return rclone_label(&spec);
+    }
     let parts: Vec<String> = dir
         .iter()
         .map(|p| p.to_string_lossy().into_owned())
@@ -526,6 +785,7 @@ fn work(app: &AppHandle<App>, inbox: &Receiver<Msg>) {
             inbox.recv_timeout(if busy { SETTLE } else { TICK })
         };
         let mut flushed = Vec::new();
+        let mut fresh = false;
         let mut next = match first {
             Ok(msg) => Some(msg),
             Err(RecvTimeoutError::Timeout) => None,
@@ -534,6 +794,7 @@ fn work(app: &AppHandle<App>, inbox: &Receiver<Msg>) {
         while let Some(msg) = next {
             match msg {
                 Msg::Saved(list) => {
+                    fresh = true;
                     let paths: BTreeSet<PathBuf> =
                         list.iter().map(|snap| snap.dir.clone()).collect();
                     syncers.retain(|path, _| paths.contains(path));
@@ -549,7 +810,17 @@ fn work(app: &AppHandle<App>, inbox: &Receiver<Msg>) {
                     app.update(move |app, tx| match dir {
                         Ok(dir) => app.add_directory(dir, tx),
                         Err(e) => {
-                            app.link.notice = Some(explain(&e).into());
+                            app.link.notice = Some(explain(&e));
+                            tx.instant();
+                        }
+                    });
+                }
+                Msg::ChooseRclone(remote) => {
+                    let dir = settle_on_rclone(&remote);
+                    app.update(move |app, tx| match dir {
+                        Ok(dir) => app.add_directory(dir, tx),
+                        Err(e) => {
+                            app.link.notice = Some(explain(&e));
                             tx.instant();
                         }
                     });
@@ -561,7 +832,7 @@ fn work(app: &AppHandle<App>, inbox: &Receiver<Msg>) {
         if snaps.is_empty() {
             continue;
         }
-        let now = !flushed.is_empty();
+        let now = !flushed.is_empty() || fresh;
         let mut works = Vec::new();
         for (path, snap) in &snaps {
             if let Some(syncer) = syncers.get_mut(path)
@@ -892,14 +1163,12 @@ impl App {
                 if let Some(copy) = self.docs.iter().find(|d| d.id == new_id) {
                     store::save(&mut self.prefs, copy);
                 }
-                let from = file(&work.dir, id);
-                let to = file(&work.dir, &new_id);
-                if from.exists() {
-                    if std::fs::rename(&from, &to).is_ok() {
-                        done.push((change.id, None));
-                    } else {
-                        done.push((change.id, Some(hash)));
-                    }
+                let from = name(id);
+                let to = name(&new_id);
+                if target_stamp(&work.dir, &from).is_err() {
+                    done.push((change.id, Some(hash)));
+                } else if target_rename(&work.dir, &from, &to).is_ok() {
+                    done.push((change.id, None));
                 } else {
                     done.push((change.id, Some(hash)));
                 }
@@ -1026,6 +1295,14 @@ impl App {
         menu = menu
             .separator()
             .item(PopupItem::new("folder", "Add Directory…"));
+        let remotes = rclone_remotes();
+        if !remotes.is_empty() {
+            let items: Vec<PopupItem> = remotes
+                .into_iter()
+                .map(|remote| PopupItem::new(format!("rclone:{remote}"), remote))
+                .collect();
+            menu = menu.submenu("Add rclone Remote", PopupMenu::new().items(items));
+        }
         for (name, root) in drives() {
             if self
                 .link
@@ -1040,7 +1317,8 @@ impl App {
                 format!("Add {name}"),
             ));
         }
-        if active.is_some() || !self.link.folders.is_empty() {
+        let active_local = active.is_none_or(|path| rclone_spec(path).is_none());
+        if active_local && (active.is_some() || !self.link.folders.is_empty()) {
             menu = menu
                 .separator()
                 .item(PopupItem::new("show-folder", "Show Folder"));
@@ -1077,7 +1355,9 @@ impl App {
                             .and_then(|p| p.parent().map(Path::to_path_buf))
                     })
                     .or_else(|| self.link.folders.first().map(|f| f.path.clone()));
-                if let Some(dir) = dir {
+                if let Some(dir) = dir
+                    && rclone_spec(&dir).is_none()
+                {
                     let opener = if cfg!(target_os = "macos") {
                         "open"
                     } else {
@@ -1087,7 +1367,9 @@ impl App {
                 }
             }
             _ => {
-                if let Some(root) = id.strip_prefix("drive:") {
+                if let Some(remote) = id.strip_prefix("rclone:") {
+                    self.choose_rclone(remote.to_string());
+                } else if let Some(root) = id.strip_prefix("drive:") {
                     self.choose(PathBuf::from(root));
                 } else if let Some(i) = id
                     .strip_prefix("dir:")
@@ -1103,6 +1385,12 @@ impl App {
     fn choose(&self, dir: PathBuf) {
         if let Some(worker) = &self.link.worker {
             worker.send(Msg::Choose(dir)).ok();
+        }
+    }
+
+    fn choose_rclone(&self, remote: String) {
+        if let Some(worker) = &self.link.worker {
+            worker.send(Msg::ChooseRclone(remote)).ok();
         }
     }
 }
@@ -1203,6 +1491,28 @@ mod tests {
             self.app.save();
             for _ in 0..4 {
                 self.round();
+            }
+        }
+
+        fn round_now(&mut self) {
+            for snap in self.app.snapshots() {
+                let Some(syncer) = self.syncers.get_mut(&snap.dir) else {
+                    continue;
+                };
+                if let Some(work) = syncer.round(&snap, true) {
+                    let dir = work.dir.clone();
+                    let (done, _) = self.app.absorb(work, &mut self.tx);
+                    if let Some(syncer) = self.syncers.get_mut(&dir) {
+                        syncer.accepted(&done);
+                    }
+                }
+            }
+        }
+
+        fn sync_now(&mut self) {
+            self.app.save();
+            for _ in 0..4 {
+                self.round_now();
             }
         }
 
@@ -1523,6 +1833,122 @@ mod tests {
         let saved = Saved::parse(&std::fs::read_to_string(file(&shared.0, "trip")).unwrap())
             .unwrap();
         assert!(saved.pinned);
+    }
+
+    struct RcloneTest {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        root: PathBuf,
+        _dir: PathBuf,
+    }
+
+    static RCLONE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    impl RcloneTest {
+        fn new(test: &str) -> Option<Self> {
+            if std::process::Command::new("rclone")
+                .arg("version")
+                .output()
+                .is_err()
+            {
+                return None;
+            }
+            let lock = RCLONE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = std::env::temp_dir().join(format!(
+                "tablenote-rclone-{test}-{}",
+                std::process::id()
+            ));
+            std::fs::remove_dir_all(&dir).ok();
+            let root = dir.join("store");
+            std::fs::create_dir_all(&root).unwrap();
+            let config = dir.join("rclone.conf");
+            std::fs::write(
+                &config,
+                format!("[test]\ntype = alias\nremote = {}\n", root.display()),
+            )
+            .unwrap();
+            *super::TEST_RCLONE_CONFIG.lock().unwrap() = Some(config);
+            Some(Self {
+                _lock: lock,
+                root,
+                _dir: dir,
+            })
+        }
+    }
+
+    impl Drop for RcloneTest {
+        fn drop(&mut self) {
+            *super::TEST_RCLONE_CONFIG.lock().unwrap() = None;
+            std::fs::remove_dir_all(self.root.parent().unwrap()).ok();
+        }
+    }
+
+    #[test]
+    fn an_rclone_remote_works_like_a_folder() {
+        let Some(test) = RcloneTest::new("roundtrip") else {
+            return;
+        };
+        assert_eq!(rclone_remotes(), vec!["test".to_string()]);
+        // An empty remote gets a Tables folder; its label is the remote's name.
+        let dir = settle_on_rclone("test").unwrap();
+        assert_eq!(dir, rclone_dir("test:Tables"));
+        assert_eq!(place(&dir), "test");
+        assert!(test.root.join("Tables").is_dir());
+        target_write(&dir, "one.table", b"first").unwrap();
+        assert_eq!(target_read(&dir, "one.table").unwrap(), "first");
+        assert!(target_scan(&dir).unwrap().contains_key("one.table"));
+        let stamp_before = target_stamp(&dir, "one.table").unwrap();
+        target_write(&dir, "one.table", b"second").unwrap();
+        assert_eq!(target_read(&dir, "one.table").unwrap(), "second");
+        assert_ne!(target_stamp(&dir, "one.table").unwrap(), stamp_before);
+        target_rename(&dir, "one.table", "two.table").unwrap();
+        assert!(!target_scan(&dir).unwrap().contains_key("one.table"));
+        assert!(target_scan(&dir).unwrap().contains_key("two.table"));
+        target_remove(&dir, "two.table").unwrap();
+        assert!(target_scan(&dir).unwrap().is_empty());
+
+        // A remote root that already holds tables is used directly.
+        let root = rclone_dir("test:");
+        target_write(&root, "a.table", b"{}").unwrap();
+        assert_eq!(settle_on_rclone("test").unwrap(), root);
+        assert_eq!(place(&root), "test");
+    }
+
+    #[test]
+    fn tables_sync_with_an_rclone_remote() {
+        let Some(test) = RcloneTest::new("sync") else {
+            return;
+        };
+        let dir = settle_on_rclone("test").unwrap();
+        let mut a = Mac::new();
+        a.join(&dir);
+        a.sync_now();
+        let remote = test.root.join("Tables");
+        let read = |id: &str| std::fs::read_to_string(remote.join(format!("{id}.table")));
+        assert_eq!(remote.read_dir().unwrap().count(), 4);
+        assert!(read("trip").unwrap().contains("\"title\":\"Lisbon in April\""));
+
+        // A local edit reaches the remote.
+        a.set("trip", "from a");
+        a.sync_now();
+        assert!(read("trip").unwrap().contains("from a"));
+
+        // An edit put in the remote from outside arrives in the app.
+        let changed = read("trip").unwrap().replace("from a", "from remote");
+        std::fs::write(remote.join("trip.table"), changed).unwrap();
+        a.sync_now();
+        assert_eq!(a.cell("trip"), "from remote");
+        assert!(a.app.editing.is_none());
+
+        // Deleting a table locally removes its remote file.
+        a.delete("mortgage");
+        a.sync_now();
+        assert!(!remote.join("mortgage.table").exists());
+        assert_eq!(remote.read_dir().unwrap().count(), 3);
+
+        // Removing a table remotely removes it here.
+        std::fs::remove_file(remote.join("books.table")).unwrap();
+        a.sync_now();
+        assert!(a.doc("books").is_none());
     }
 
     #[test]
