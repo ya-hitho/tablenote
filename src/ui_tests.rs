@@ -603,6 +603,43 @@ fn only_the_selected_directory_tables_are_listed() {
 }
 
 #[test]
+fn quitting_does_not_wait_for_remote_directories() {
+    use std::time::{Duration, Instant};
+
+    use rune::{QuitReason, QuitResponse};
+
+    // A remote-only setup quits without waiting on the worker or rclone.
+    let mut w = Window::open();
+    w.rt.update(|app, tx| {
+        app.link.stall_worker();
+        app.add_directory(PathBuf::from("rclone:slow:Tables"), tx);
+    });
+    let started = Instant::now();
+    assert_eq!(w.rt.request_quit(QuitReason::User), QuitResponse::Quit);
+    assert!(
+        started.elapsed() < Duration::from_millis(60),
+        "remote quit took {:?}",
+        started.elapsed()
+    );
+
+    // Local folders get one brief bounded flush even when the worker is busy, and the
+    // second close hook doesn't wait again.
+    let mut w = Window::open();
+    w.rt.update(|app, tx| {
+        app.link.stall_worker();
+        app.add_directory(PathBuf::from("/tmp/tablenote-close-local"), tx);
+        app.add_directory(PathBuf::from("rclone:slow:Tables"), tx);
+    });
+    let started = Instant::now();
+    assert_eq!(w.rt.request_quit(QuitReason::User), QuitResponse::Quit);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_millis(100) && elapsed < Duration::from_millis(300),
+        "local quit took {elapsed:?}"
+    );
+}
+
+#[test]
 fn footer_directory_label_does_not_overlap_recently_deleted() {
     let mut w = Window::open();
     let long = PathBuf::from("/tmp/Desa Kampung Baru Something Long/Tables");

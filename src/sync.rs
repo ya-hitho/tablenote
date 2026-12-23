@@ -25,8 +25,9 @@ const EXT: &str = "table";
 const TICK: Duration = Duration::from_secs(2);
 /// How long a changed folder must hold still before it's read, so half-copied files aren't.
 const SETTLE: Duration = Duration::from_millis(700);
-/// How long quitting waits for the last edits to reach the folder.
-const FLUSH: Duration = Duration::from_secs(2);
+/// How long quitting waits for the last edits to reach local folders. Remote directories
+/// sync on the next launch instead of blocking the close.
+const FLUSH: Duration = Duration::from_millis(120);
 /// How often an rclone remote directory is checked for changes.
 const REMOTE_TICK: Duration = Duration::from_secs(15);
 /// rclone directory paths in prefs and table assignments start with this.
@@ -52,7 +53,21 @@ pub struct Link {
     pub active: Option<PathBuf>,
     /// Why a folder could not be added or opened.
     pub notice: Option<String>,
+    /// Quitting already flushed what it will wait for.
+    left: bool,
     worker: Option<Sender<Msg>>,
+    #[cfg(test)]
+    test_inbox: Option<Receiver<Msg>>,
+}
+
+impl Link {
+    /// A worker that never answers, as when rclone is busy on a remote. Tests only.
+    #[cfg(test)]
+    pub(crate) fn stall_worker(&mut self) {
+        let (send, inbox) = channel();
+        self.worker = Some(send);
+        self.test_inbox = Some(inbox);
+    }
 }
 
 enum Msg {
@@ -832,18 +847,22 @@ fn work(app: &AppHandle<App>, inbox: &Receiver<Msg>) {
         if snaps.is_empty() {
             continue;
         }
-        let now = !flushed.is_empty() || fresh;
+        let flushing = !flushed.is_empty();
+        let now = flushing || fresh;
         let mut works = Vec::new();
         for (path, snap) in &snaps {
+            if flushing && rclone_spec(path).is_some() {
+                continue;
+            }
             if let Some(syncer) = syncers.get_mut(path)
                 && let Some(work) = syncer.round(snap, now)
             {
                 works.push((path.clone(), work));
             }
         }
-        if !flushed.is_empty() {
-            // The round wrote what this computer had yet to give each folder, so quitting can
-            // continue. Anything still to take waits for the next run.
+        if flushing {
+            // The round wrote what this computer had yet to give each local folder, so quitting
+            // can continue. Remotes and incoming changes wait for the next run.
             for done in flushed {
                 done.send(()).ok();
             }
@@ -898,10 +917,19 @@ impl App {
             .collect()
     }
 
-    /// Waits, briefly, for edits to reach every folder before quitting.
-    pub fn flush(&self) {
+    /// Waits, briefly, for edits to reach local folders before quitting. Remote directories are
+    /// left for the next launch so closing never waits on rclone or the network.
+    pub fn flush(&mut self) {
+        if self.link.left {
+            return;
+        }
+        self.link.left = true;
         if let Some(worker) = &self.link.worker
-            && !self.link.folders.is_empty()
+            && self
+                .link
+                .folders
+                .iter()
+                .any(|folder| rclone_spec(&folder.path).is_none())
         {
             let (done, wait) = channel();
             if worker.send(Msg::Flush(done)).is_ok() {
@@ -1968,6 +1996,45 @@ mod tests {
         std::fs::remove_file(remote.join("books.table")).unwrap();
         a.sync_now();
         assert!(a.doc("books").is_none());
+    }
+
+    #[test]
+    fn quitting_flushes_local_folders_once_within_a_short_budget() {
+        use std::time::{Duration, Instant};
+
+        let mut app = App::with(Prefs::memory());
+        let (worker, inbox) = channel();
+        app.link.worker = Some(worker);
+        app.link.folders.push(Folder {
+            path: rclone_dir("test:Tables"),
+            synced: Synced::new(),
+            trouble: None,
+        });
+        // A remote-only setup doesn't wait for rclone or message the worker at all.
+        let started = Instant::now();
+        app.flush();
+        assert!(started.elapsed() < Duration::from_millis(40));
+        assert!(inbox.try_recv().is_err());
+
+        // With a local folder and a busy worker, the wait is bounded to the short budget.
+        app.link.left = false;
+        app.link.folders.push(Folder {
+            path: PathBuf::from("/tmp/tablenote-flush-local"),
+            synced: Synced::new(),
+            trouble: None,
+        });
+        let started = Instant::now();
+        app.flush();
+        let waited = started.elapsed();
+        assert!(waited >= FLUSH);
+        assert!(waited < FLUSH + Duration::from_millis(200), "waited {waited:?}");
+        assert!(inbox.try_recv().is_ok());
+
+        // on_close and on_quit both call leave; the second flush is a no-op.
+        let started = Instant::now();
+        app.flush();
+        assert!(started.elapsed() < Duration::from_millis(30));
+        assert!(inbox.try_recv().is_err());
     }
 
     #[test]
