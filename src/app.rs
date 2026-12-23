@@ -194,7 +194,17 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         app.load_link();
-        app.show(0);
+        // Open a table in the selected directory, so a table from another directory never
+        // shows while that directory is selected.
+        let active = app.active_dir();
+        let start = match app.docs.iter().position(|d| d.dir == active) {
+            Some(i) => i,
+            None => {
+                app.add_blank_in(active);
+                0
+            }
+        };
+        app.show(start);
         app
     }
 
@@ -326,10 +336,20 @@ impl App {
     }
 
     pub fn undo(&mut self, tx: &mut Tx, redo: bool) {
-        if !redo && let Some(id) = self.undeletes.pop() {
-            self.showing_deleted = false;
-            self.restore(&id, tx);
-            return;
+        if !redo {
+            let active = self.active_dir();
+            while let Some(id) = self.undeletes.pop() {
+                // A deletion in another directory isn't undone while this one is selected.
+                if self
+                    .deleted
+                    .iter()
+                    .any(|g| g.doc.id == id && g.doc.dir == active)
+                {
+                    self.showing_deleted = false;
+                    self.restore(&id, tx);
+                    return;
+                }
+            }
         }
         let doc = self.doc_mut();
         let (from, to) = if redo {
@@ -443,6 +463,35 @@ impl App {
         id
     }
 
+    /// Adds an empty table to `dir`, saved at once.
+    fn add_blank_in(&mut self, dir: Option<PathBuf>) -> String {
+        let id = self.add_doc_in("", Sheet::default(), dir);
+        if let Some(doc) = self.docs.iter().find(|d| d.id == id) {
+            store::save(&mut self.prefs, doc);
+        }
+        store::save_ids(&mut self.prefs, &self.docs);
+        id
+    }
+
+    /// Makes the table on screen belong to `dir`, preferring the newest there or opening an
+    /// empty one when the directory has none.
+    pub(crate) fn ensure_open_in_dir(&mut self, dir: Option<PathBuf>, tx: &mut Tx) {
+        if self.doc().dir == dir {
+            return;
+        }
+        let i = match self.docs.iter().position(|d| d.dir == dir) {
+            Some(i) => i,
+            None => {
+                self.add_blank_in(dir);
+                0
+            }
+        };
+        self.show(i);
+        tx.scroll_to_instant(grid::SCROLLER, 0.0, 0.0);
+        tx.blur();
+        tx.instant();
+    }
+
     pub fn duplicate_doc(&mut self, id: &str, tx: &mut Tx) {
         self.settle(tx);
         if let Some(d) = self.docs.iter().find(|d| d.id == id) {
@@ -465,25 +514,22 @@ impl App {
     /// Moves the table at `i` to the deleted ones.
     pub fn remove_doc(&mut self, i: usize, tx: &mut Tx) {
         let was_open = i == self.open;
+        let active = self.active_dir();
         let doc = self.docs.remove(i);
         self.deleted.insert(0, Deleted { doc, at: now_ms() });
         store::save_deleted(&mut self.prefs, &self.deleted);
-        if self.docs.is_empty() {
-            self.docs.push(Doc::new(
-                now_ms().to_string(),
-                String::new(),
-                now_ms(),
-                Sheet::default(),
-            ));
-            store::save(&mut self.prefs, &self.docs[0]);
-        }
-        store::save_ids(&mut self.prefs, &self.docs);
         if was_open {
-            self.show(i.min(self.docs.len() - 1));
+            if let Some(j) = self.docs.iter().position(|d| d.dir == active) {
+                self.show(j);
+            } else {
+                self.add_blank_in(active);
+                self.show(0);
+            }
             tx.scroll_to_instant(grid::SCROLLER, 0.0, 0.0);
         } else if i < self.open {
             self.open -= 1;
         }
+        store::save_ids(&mut self.prefs, &self.docs);
     }
 
     /// Puts a deleted table back in the list where its date places it, and opens it.
@@ -597,21 +643,23 @@ impl App {
         Ok(())
     }
 
-    /// The tables that match the search, in list order.
+    /// The tables in the selected directory that match the search, in list order.
     pub fn listed(&self) -> impl Iterator<Item = &Doc> {
         let q = self.search.text.trim().to_lowercase();
+        let active = self.active_dir();
         let docs: Box<dyn Iterator<Item = &Doc>> = if self.showing_deleted {
             Box::new(self.deleted.iter().map(|d| &d.doc))
         } else {
             Box::new(self.docs.iter())
         };
         docs.filter(move |d| {
-            q.is_empty()
-                || d.title.to_lowercase().contains(&q)
-                || d.sheet
-                    .cells()
-                    .values()
-                    .any(|c| c.input.to_lowercase().contains(&q))
+            d.dir == active
+                && (q.is_empty()
+                    || d.title.to_lowercase().contains(&q)
+                    || d.sheet
+                        .cells()
+                        .values()
+                        .any(|c| c.input.to_lowercase().contains(&q)))
         })
     }
 }

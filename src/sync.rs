@@ -723,37 +723,47 @@ impl App {
         self.tables_saved();
     }
 
-    /// Adds a folder to the list, or selects it when it is already there, and makes it where new
-    /// tables go.
+    /// Adds a folder to the list of directories. The current directory stays selected.
     pub fn add_directory(&mut self, dir: PathBuf, tx: &mut Tx) {
         self.link.notice = None;
         if !self.link.folders.iter().any(|f| f.path == dir) {
             self.link.folders.push(Folder {
-                path: dir.clone(),
+                path: dir,
                 synced: Synced::new(),
                 trouble: None,
             });
+            self.persist_links();
+            self.tables_saved();
         }
-        self.link.active = Some(dir);
-        self.persist_links();
-        self.tables_saved();
         tx.instant();
     }
 
-    /// Chooses where new tables go. Tables already in other directories stay there.
+    /// Selects a directory, showing only its tables and where new tables go. Opens the newest
+    /// table there, or an empty table when the directory has none.
     pub fn select_directory(&mut self, dir: Option<PathBuf>, tx: &mut Tx) -> bool {
         if let Some(path) = &dir
             && !self.link.folders.iter().any(|f| f.path == *path)
         {
             return false;
         }
+        self.settle(tx);
         self.link.notice = None;
         if self.link.active != dir {
-            self.link.active = dir;
+            self.link.active = dir.clone();
             self.persist_links();
-            tx.instant();
         }
+        self.ensure_open_in_dir(dir, tx);
+        self.tables_saved();
+        tx.instant();
         true
+    }
+
+    /// What the selected directory is called in the sidebar heading.
+    pub fn active_directory_label(&self) -> String {
+        match self.link.active.as_deref() {
+            Some(path) => self.folder_label(path),
+            None => "Local Default".into(),
+        }
     }
 
     /// The directories a table can move or copy to: the local default, then each configured folder.
@@ -811,6 +821,11 @@ impl App {
         }
         self.docs[i].dir = target.clone();
         store::save_dir(&mut self.prefs, id, target.as_deref());
+        // Moving the open table carries the view with it, so it stays in the selected directory.
+        if self.doc().id == id && self.link.active != target {
+            self.link.active = target;
+            self.persist_links();
+        }
         self.tables_saved();
         tx.instant();
         true
@@ -1373,7 +1388,7 @@ mod tests {
         assert_eq!(one.files().len(), 4);
         a.add_dir(&two.0);
         assert_eq!(a.app.link.folders.len(), 2);
-        assert_eq!(a.app.link.active, Some(two.0.clone()));
+        assert_eq!(a.app.link.active, Some(one.0.clone()));
         a.sync();
         assert!(two.files().is_empty());
 
@@ -1451,8 +1466,8 @@ mod tests {
     #[test]
     fn directories_and_assignments_survive_a_restart() {
         let prefs = tempfile_path("dirs-persist");
-        let one = Shared::new("dirs-one");
-        let two = Shared::new("dirs-two");
+        let one = Shared::new("persist-one");
+        let two = Shared::new("persist-two");
         {
             let mut app = App::with(Prefs::at(&prefs));
             let mut tx = Tx::default();

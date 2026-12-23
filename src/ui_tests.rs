@@ -477,66 +477,129 @@ fn hovering_more_offers_tailwind_colours_that_save_by_name() {
 }
 
 #[test]
-fn directories_group_tables_and_menu_moves_or_copies_a_table() {
+fn only_the_selected_directory_tables_are_listed() {
     let mut w = Window::open();
     let one = PathBuf::from("/tmp/tablenote-ui-one");
     let two = PathBuf::from("/tmp/tablenote-ui-two");
+    let empty = PathBuf::from("/tmp/tablenote-ui-empty");
     w.rt.update(|app, tx| {
         app.add_directory(one.clone(), tx);
         app.add_directory(two.clone(), tx);
+        // Adding directories keeps the local directory selected.
+        assert_eq!(app.link.active, None);
         assert!(app.move_doc_to("trip", Some(one.clone()), tx));
         assert!(app.move_doc_to("budget", Some(two.clone()), tx));
+        // The open sample moved with its directory; return to the local default for this check.
+        assert!(app.select_directory(None, tx));
     });
     w.frames(3);
-    // Each directory with tables gets its own heading in the list.
-    assert!(w.rt.find("dir-heading-local").is_some());
-    assert!(w.rt.find(&format!("dir-heading-{}", one.display())).is_some());
-    assert!(w.rt.find(&format!("dir-heading-{}", two.display())).is_some());
-    let labels = |w: &Window, key: &str| {
-        w.rt.elements()
+    assert_eq!(w.rt.state.link.active, None);
+    let label = |w: &Window, key: &str| {
+        w.rt
+            .elements()
             .into_iter()
             .find(|e| e.key.as_deref() == Some(key))
             .and_then(|e| e.text)
-            .unwrap()
     };
-    assert_eq!(labels(&w, "dir-heading-local"), "Local Default");
-    assert_eq!(labels(&w, &format!("dir-heading-{}", one.display())), "tablenote-ui-one");
-    assert_eq!(labels(&w, &format!("dir-heading-{}", two.display())), "tablenote-ui-two");
+    assert_eq!(label(&w, "dir-heading-local").as_deref(), Some("Local Default"));
+    assert!(label(&w, &format!("dir-heading-{}", one.display())).is_none());
+    // Local shows only local tables; moved tables are not listed here.
+    assert!(w.rt.find("table-books").is_some());
+    assert!(w.rt.find("table-trip").is_none());
+    assert!(w.rt.find("table-budget").is_none());
 
-    // The More menu copies the open table into another directory.
-    w.click("table-trip");
+    // Copying puts a separate table in the other directory, hidden from the selected one.
+    w.click("table-books");
     w.click("more");
     w.rt
-        .resolve_popup(Some(&format!("copy:{}", two.display())))
+        .resolve_popup(Some(&format!("copy:{}", one.display())))
         .unwrap();
     w.frames(2);
     assert_eq!(w.rt.state.docs.len(), 5);
-    assert_eq!(w.rt.state.docs.iter().find(|d| d.id == "trip").unwrap().dir, Some(one.clone()));
     let copy = w
         .rt
         .state
         .docs
         .iter()
-        .find(|d| d.id != "trip" && d.dir == Some(two.clone()) && d.title == "Lisbon in April")
-        .unwrap();
-    assert_ne!(copy.id, "trip");
+        .find(|d| d.id != "books" && d.dir == Some(one.clone()))
+        .unwrap()
+        .id
+        .clone();
+    assert_ne!(copy, "trip");
+    assert!(w.rt.find(&format!("table-{copy}")).is_none());
 
-    // Moving the open table to the local default takes it out of its directory.
-    w.click("more");
-    w.rt.resolve_popup(Some("move:local")).unwrap();
-    w.frames(2);
-    assert_eq!(w.rt.state.docs.iter().find(|d| d.id == "trip").unwrap().dir, None);
-    assert_eq!(w.rt.state.docs.len(), 5);
-
-    // Choosing a directory sets where new tables go.
+    // Selecting a directory shows only its tables and opens one of them.
     w.click("storage");
-    w.rt.resolve_popup(Some("dir:1")).unwrap();
+    w.rt.resolve_popup(Some("dir:0")).unwrap();
+    w.frames(2);
+    assert_eq!(w.rt.state.link.active, Some(one.clone()));
+    assert_eq!(
+        label(&w, &format!("dir-heading-{}", one.display())).as_deref(),
+        Some("tablenote-ui-one")
+    );
+    assert!(label(&w, "dir-heading-local").is_none());
+    assert!(w.rt.find("table-trip").is_some());
+    assert!(w.rt.find(&format!("table-{copy}")).is_some());
+    assert!(w.rt.find("table-budget").is_none());
+    assert!(w.rt.find("table-books").is_none());
+    assert_eq!(w.rt.state.doc().dir, Some(one.clone()));
+
+    // Moving the open table to another directory follows it there.
+    w.click("table-trip");
+    w.click("more");
+    w.rt
+        .resolve_popup(Some(&format!("move:{}", two.display())))
+        .unwrap();
     w.frames(2);
     assert_eq!(w.rt.state.link.active, Some(two.clone()));
-    w.click("new");
-    w.frames(2);
+    assert_eq!(w.rt.state.doc().id, "trip");
     assert_eq!(w.rt.state.doc().dir, Some(two.clone()));
+    assert!(label(&w, &format!("dir-heading-{}", two.display())).is_some());
+    assert!(w.rt.find("table-trip").is_some());
+    assert!(w.rt.find("table-budget").is_some());
+    assert!(w.rt.find(&format!("table-{copy}")).is_none());
+
+    // Back to the local default, which lists only local tables again.
+    w.click("storage");
+    w.rt.resolve_popup(Some("dir:local")).unwrap();
+    w.frames(2);
+    assert_eq!(w.rt.state.link.active, None);
+    assert_eq!(w.rt.state.doc().dir, None);
+    assert!(w.rt.find("table-books").is_some());
+    assert!(w.rt.find("table-trip").is_none());
+    assert!(w.rt.find("table-budget").is_none());
+
+    // Selecting an empty directory opens an empty table in it, so no other table shows.
+    w.rt.update(|app, tx| app.add_directory(empty.clone(), tx));
+    w.click("storage");
+    w.rt.resolve_popup(Some("dir:2")).unwrap();
+    w.frames(2);
+    assert_eq!(w.rt.state.link.active, Some(empty.clone()));
+    let blank = w.rt.state.doc().id.clone();
+    assert_eq!(w.rt.state.doc().dir, Some(empty.clone()));
     assert_eq!(w.rt.state.doc().title, "");
+    assert!(w.rt.find(&format!("table-{blank}")).is_some());
+    assert!(w.rt.find("table-books").is_none());
+    assert!(w.rt.find("table-trip").is_none());
+    w.frames(40);
+    w.rt.update(|app, _| app.save());
+    let saved = store::load(&w.rt.state.prefs).unwrap();
+    assert_eq!(saved.iter().find(|d| d.id == blank).unwrap().dir, Some(empty.clone()));
+
+    // Deleting the last table in a directory keeps an empty table in that same directory.
+    w.rt.update(|app, tx| app.delete_doc(&blank, tx));
+    w.frames(2);
+    assert_eq!(w.rt.state.link.active, Some(empty.clone()));
+    assert_eq!(w.rt.state.doc().dir, Some(empty.clone()));
+    assert_ne!(w.rt.state.doc().id, blank);
+    assert_eq!(w.rt.state.doc().title, "");
+    assert!(w.rt.find(&format!("table-{}", w.rt.state.doc().id)).is_some());
+    assert!(w.rt.find("table-books").is_none());
+
+    // A deletion in this directory can still be undone.
+    w.cmd('z');
+    assert_eq!(w.rt.state.doc().id, blank);
+    assert_eq!(w.rt.state.doc().dir, Some(empty));
 }
 
 #[test]

@@ -209,44 +209,37 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
             .map(|g| deleted_entry(app, t, &g.doc, store::KEEP_MS - (now - g.at)))
             .collect()
     } else {
-        let mut grouped: Option<Vec<El>> = None;
+        let mut listed_rows: Option<Vec<El>> = None;
         #[cfg(not(target_arch = "wasm32"))]
         if !app.link.folders.is_empty() {
             let docs: Vec<&Doc> = app.listed().collect();
-            let mut rows = Vec::new();
-            let mut shown = Vec::new();
-            for (dir, label) in app.directories() {
-                let group: Vec<&Doc> = docs
-                    .iter()
-                    .filter(|d| d.dir == dir)
-                    .copied()
-                    .collect();
-                if group.is_empty() {
-                    continue;
-                }
-                let key = match &dir {
-                    Some(path) => format!("dir-heading-{}", path.display()),
-                    None => "dir-heading-local".into(),
+            let key = match &app.link.active {
+                Some(path) => format!("dir-heading-{}", path.display()),
+                None => "dir-heading-local".into(),
+            };
+            let mut rows = vec![directory_header(t, &app.active_directory_label(), &key)];
+            if docs.is_empty() {
+                let message = if app.search.text.trim().is_empty() {
+                    "No tables in this directory"
+                } else {
+                    "No matches"
                 };
-                rows.push(directory_header(t, &label, &key));
-                for d in group {
-                    shown.push(d.id.as_str());
+                rows.push(
+                    text(message)
+                        .font(font(13.0, 400.0))
+                        .color(t.muted)
+                        .align(Align::Center)
+                        .w_full()
+                        .mt(16.0),
+                );
+            } else {
+                for d in docs {
                     rows.push(entry(app, t, d, d.id == *open, today));
                 }
             }
-            let left: Vec<&Doc> = docs
-                .into_iter()
-                .filter(|d| !shown.contains(&d.id.as_str()))
-                .collect();
-            if !left.is_empty() {
-                rows.push(directory_header(t, "Other Directories", "dir-heading-other"));
-                for d in left {
-                    rows.push(entry(app, t, d, d.id == *open, today));
-                }
-            }
-            grouped = Some(rows);
+            listed_rows = Some(rows);
         }
-        grouped.unwrap_or_else(|| {
+        listed_rows.unwrap_or_else(|| {
             (app.listed())
                 .map(|d| entry(app, t, d, d.id == *open, today))
                 .collect()
