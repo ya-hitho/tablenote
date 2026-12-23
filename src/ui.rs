@@ -202,7 +202,9 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
 
     let open = &app.doc().id;
     let today = today();
-    let rows: Vec<El> = if app.showing_deleted {
+    let deleted_here = app.deleted_in_active_dir();
+    let showing_deleted = app.showing_deleted && deleted_here > 0;
+    let rows: Vec<El> = if showing_deleted {
         let now = now_ms();
         (app.deleted.iter())
             .filter(|g| app.listed().any(|d| d.id == g.doc.id))
@@ -286,9 +288,9 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
     {
         bottom = bottom.child(el().grow(1.0));
     }
-    if !app.deleted.is_empty() {
-        let on = app.showing_deleted;
-        let count = app.deleted.len().to_string();
+    if deleted_here > 0 {
+        let on = showing_deleted;
+        let count = deleted_here.to_string();
         // Tinted like the toolbar's buttons that are on.
         let ink = if on { t.accent } else { t.muted };
         let mut deleted = footer_button(
@@ -327,7 +329,7 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
                 .h_full()
                 .child(top)
                 .child(search)
-                .children(app.showing_deleted.then(|| deleted_head(t)))
+                .children(showing_deleted.then(|| deleted_head(t)))
                 .child(list.scroll_bar(kit))
                 .children(footer),
         )
@@ -389,7 +391,7 @@ fn update_button(app: &App, t: &Theme) -> Option<El> {
 #[cfg(not(target_arch = "wasm32"))]
 fn storage(app: &App, t: &Theme) -> El {
     let place = app.place();
-    let glyph = if app.link.active.is_some() {
+    let glyph = if app.active_is_remote() {
         &icons::CLOUD
     } else {
         &icons::LAPTOP

@@ -441,6 +441,12 @@ impl App {
         None
     }
 
+    /// How many deleted tables belong to the selected directory.
+    pub fn deleted_in_active_dir(&self) -> usize {
+        let active = self.active_dir();
+        (self.deleted.iter()).filter(|d| d.doc.dir == active).count()
+    }
+
     /// Puts a new table at the top of the list, leaving the open one on screen.
     pub fn add_doc(&mut self, title: &str, sheet: Sheet) {
         let dir = self.active_dir();
@@ -553,7 +559,7 @@ impl App {
         self.undeletes.retain(|u| u != id);
         let doc = self.deleted.remove(k).doc;
         store::save_deleted(&mut self.prefs, &self.deleted);
-        if self.deleted.is_empty() {
+        if self.deleted_in_active_dir() == 0 {
             self.showing_deleted = false;
         }
         let i = (self.docs.iter())
@@ -576,7 +582,7 @@ impl App {
         self.deleted.retain(|d| d.doc.id != id);
         store::remove(&mut self.prefs, id);
         store::save_deleted(&mut self.prefs, &self.deleted);
-        if self.deleted.is_empty() {
+        if self.deleted_in_active_dir() == 0 {
             self.showing_deleted = false;
         }
     }
@@ -604,6 +610,9 @@ impl App {
                 self.deleted.retain(|d| d.doc.id != id);
                 self.undeletes.retain(|u| u != id);
                 store::save_deleted(&mut self.prefs, &self.deleted);
+                if self.deleted_in_active_dir() == 0 {
+                    self.showing_deleted = false;
+                }
             }
             let mut doc = Doc::new(id.into(), title, modified, sheet);
             doc.dir = dir.clone();
@@ -660,7 +669,8 @@ impl App {
     pub fn listed(&self) -> impl Iterator<Item = &Doc> {
         let q = self.search.text.trim().to_lowercase();
         let active = self.active_dir();
-        let docs: Box<dyn Iterator<Item = &Doc>> = if self.showing_deleted {
+        let showing_deleted = self.showing_deleted && self.deleted_in_active_dir() > 0;
+        let docs: Box<dyn Iterator<Item = &Doc>> = if showing_deleted {
             Box::new(self.deleted.iter().map(|d| &d.doc))
         } else {
             Box::new(self.docs.iter())

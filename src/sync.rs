@@ -1021,6 +1021,7 @@ impl App {
         self.link.notice = None;
         if self.link.active != dir {
             self.link.active = dir.clone();
+            self.showing_deleted = false;
             self.persist_links();
         }
         self.ensure_open_in_dir(dir, tx);
@@ -1035,6 +1036,14 @@ impl App {
             Some(path) => self.folder_label(path),
             None => "Local Default".into(),
         }
+    }
+
+    /// Whether the selected directory is an rclone remote rather than a local folder.
+    pub fn active_is_remote(&self) -> bool {
+        self.link
+            .active
+            .as_deref()
+            .is_some_and(|path| rclone_spec(path).is_some())
     }
 
     /// The directories a table can move or copy to: the local default, then each configured folder.
@@ -1095,6 +1104,7 @@ impl App {
         // Moving the open table carries the view with it, so it stays in the selected directory.
         if self.doc().id == id && self.link.active != target {
             self.link.active = target;
+            self.showing_deleted = false;
             self.persist_links();
         }
         self.tables_saved();
@@ -1972,8 +1982,10 @@ mod tests {
         a.app.add_directory(remote.clone(), &mut a.tx);
         assert!(a.app.select_directory(Some(local), &mut a.tx));
         assert_eq!(a.app.place(), "tablenote-menu-local");
+        assert!(!a.app.active_is_remote());
         assert!(a.app.select_directory(Some(remote.clone()), &mut a.tx));
         assert_eq!(a.app.place(), "test");
+        assert!(a.app.active_is_remote());
 
         let menu = a.app.place_menu();
         let mut order = Vec::new();

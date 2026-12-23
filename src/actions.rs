@@ -160,7 +160,8 @@ impl App {
             "deleted" => {
                 self.swipe.close();
                 self.sidebar = true;
-                self.showing_deleted = !self.showing_deleted && !self.deleted.is_empty();
+                self.showing_deleted =
+                    !self.showing_deleted && self.deleted_in_active_dir() > 0;
                 return true;
             }
             "sum" | "average" | "count" | "min" | "max" if self.editing.is_none() => {

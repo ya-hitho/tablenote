@@ -630,6 +630,79 @@ fn footer_directory_label_does_not_overlap_recently_deleted() {
 }
 
 #[test]
+fn recently_deleted_follows_the_selected_directory() {
+    let mut w = Window::open();
+    let trash_count = |w: &Window| -> Option<String> {
+        w.rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("recently-deleted-label"))
+            .and_then(|e| e.text)
+    };
+    for id in ["trip", "books"] {
+        w.rt.update(|app, tx| app.delete_doc(id, tx));
+    }
+    w.frames(2);
+    assert_eq!(trash_count(&w).as_deref(), Some("2"));
+
+    // A directory with no deleted tables has no Recently Deleted button.
+    let one = PathBuf::from("/tmp/tablenote-ui-deleted-dir");
+    w.rt.update(|app, tx| {
+        app.add_directory(one.clone(), tx);
+        assert!(app.select_directory(Some(one.clone()), tx));
+    });
+    w.frames(2);
+    assert_eq!(trash_count(&w), None);
+    assert!(w.rt.find("recently-deleted").is_none());
+
+    // Its own deleted table shows there, with its own count.
+    let blank = w.rt.state.doc().id.clone();
+    w.rt.update(|app, tx| app.delete_doc(&blank, tx));
+    w.frames(2);
+    assert_eq!(trash_count(&w).as_deref(), Some("1"));
+    w.click("recently-deleted");
+    assert!(w.rt.state.showing_deleted);
+    assert!(w.rt.find(&format!("table-{blank}")).is_some());
+    assert!(w.rt.find("table-trip").is_none());
+
+    // Switching back to Local shows its own deleted tables, not the other directory's.
+    w.click("storage");
+    w.rt.resolve_popup(Some("dir:local")).unwrap();
+    w.frames(2);
+    assert!(!w.rt.state.showing_deleted);
+    assert_eq!(trash_count(&w).as_deref(), Some("2"));
+    assert!(w.rt.find("table-budget").is_some());
+    w.click("recently-deleted");
+    assert!(w.rt.state.showing_deleted);
+    assert!(w.rt.find("table-trip").is_some());
+    assert!(w.rt.find("table-books").is_some());
+    assert!(w.rt.find(&format!("table-{blank}")).is_none());
+
+    // Restoring the last deleted table in this directory closes the deleted view, even
+    // though another directory still has a deleted table.
+    w.rt.update(|app, tx| app.restore("trip", tx));
+    w.frames(2);
+    assert!(w.rt.state.showing_deleted);
+    assert_eq!(trash_count(&w).as_deref(), Some("1"));
+    w.rt.update(|app, tx| app.restore("books", tx));
+    w.frames(2);
+    assert!(!w.rt.state.showing_deleted);
+    assert!(w.rt.find("recently-deleted").is_none());
+    assert!(w.rt.find("table-budget").is_some());
+
+    // The other directory still has its own trash button and deleted table.
+    w.click("storage");
+    w.rt.resolve_popup(Some("dir:0")).unwrap();
+    w.frames(2);
+    assert_eq!(trash_count(&w).as_deref(), Some("1"));
+    w.click("recently-deleted");
+    assert!(w.rt.find(&format!("table-{blank}")).is_some());
+    w.rt.update(|app, tx| app.purge(&blank, tx));
+    w.frames(2);
+    assert!(!w.rt.state.showing_deleted);
+    assert!(w.rt.find("recently-deleted").is_none());
+}
+
+#[test]
 fn pinned_tables_come_first_in_their_directory() {
     let mut w = Window::open();
     assert!(w.rt.find("pinned-heading").is_none());
