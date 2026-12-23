@@ -209,16 +209,18 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
             .map(|g| deleted_entry(app, t, &g.doc, store::KEEP_MS - (now - g.at)))
             .collect()
     } else {
-        let mut listed_rows: Option<Vec<El>> = None;
+        let docs: Vec<&Doc> = app.listed().collect();
+        let mut rows: Vec<El> = Vec::new();
         #[cfg(not(target_arch = "wasm32"))]
         if !app.link.folders.is_empty() {
-            let docs: Vec<&Doc> = app.listed().collect();
             let key = match &app.link.active {
                 Some(path) => format!("dir-heading-{}", path.display()),
                 None => "dir-heading-local".into(),
             };
-            let mut rows = vec![directory_header(t, &app.active_directory_label(), &key)];
-            if docs.is_empty() {
+            rows.push(directory_header(t, &app.active_directory_label(), &key));
+        }
+        if docs.is_empty() {
+            if !rows.is_empty() {
                 let message = if app.search.text.trim().is_empty() {
                     "No tables in this directory"
                 } else {
@@ -232,18 +234,24 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
                         .w_full()
                         .mt(16.0),
                 );
-            } else {
-                for d in docs {
+            }
+        } else {
+            let (pinned, rest): (Vec<&Doc>, Vec<&Doc>) =
+                docs.into_iter().partition(|d| d.pinned);
+            if !pinned.is_empty() {
+                rows.push(directory_header(t, "Pinned", "pinned-heading"));
+                for d in pinned {
                     rows.push(entry(app, t, d, d.id == *open, today));
                 }
+                if !rest.is_empty() {
+                    rows.push(directory_header(t, "Tables", "tables-heading"));
+                }
             }
-            listed_rows = Some(rows);
+            for d in rest {
+                rows.push(entry(app, t, d, d.id == *open, today));
+            }
         }
-        listed_rows.unwrap_or_else(|| {
-            (app.listed())
-                .map(|d| entry(app, t, d, d.id == *open, today))
-                .collect()
-        })
+        rows
     };
     let mut list = col()
         .key("list")
@@ -451,7 +459,27 @@ fn entry(app: &App, t: &Theme, d: &Doc, open: bool, today: f64) -> El {
                 actions::entry_pick(s, &id, picked, tx);
             });
         })
-        .child(text(title).font(font(13.0, 600.0)).color(t.text).truncate())
+        .child({
+            let mut title_row = row()
+                .w_full()
+                .gap(5.0)
+                .items_center()
+                .child(
+                    text(title)
+                        .font(font(13.0, 600.0))
+                        .color(t.text)
+                        .truncate()
+                        .grow(1.0),
+                );
+            if d.pinned {
+                title_row = title_row.child(
+                    icon(&icons::PIN, 12.0)
+                        .color(t.muted)
+                        .a11y_hidden(),
+                );
+            }
+            title_row
+        })
         .child(
             row()
                 .w_full()
@@ -578,7 +606,27 @@ fn deleted_entry(app: &App, t: &Theme, d: &Doc, left_ms: i64) -> El {
                 deleted_pick(s, &id, picked, tx);
             });
         })
-        .child(text(title).font(font(13.0, 600.0)).color(t.text).truncate())
+        .child({
+            let mut title_row = row()
+                .w_full()
+                .gap(5.0)
+                .items_center()
+                .child(
+                    text(title)
+                        .font(font(13.0, 600.0))
+                        .color(t.text)
+                        .truncate()
+                        .grow(1.0),
+                );
+            if d.pinned {
+                title_row = title_row.child(
+                    icon(&icons::PIN, 12.0)
+                        .color(t.muted)
+                        .a11y_hidden(),
+                );
+            }
+            title_row
+        })
         .child(
             row()
                 .w_full()

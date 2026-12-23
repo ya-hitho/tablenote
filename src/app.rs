@@ -495,8 +495,19 @@ impl App {
     pub fn duplicate_doc(&mut self, id: &str, tx: &mut Tx) {
         self.settle(tx);
         if let Some(d) = self.docs.iter().find(|d| d.id == id) {
-            let (title, sheet, dir) = (format!("{} copy", d.title), d.sheet.clone(), d.dir.clone());
+            let (title, sheet, dir, pinned) = (
+                format!("{} copy", d.title),
+                d.sheet.clone(),
+                d.dir.clone(),
+                d.pinned,
+            );
             self.new_doc_in(&title, sheet, dir, tx);
+            if pinned {
+                self.docs[0].pinned = true;
+                store::save(&mut self.prefs, &self.docs[0]);
+                #[cfg(not(target_arch = "wasm32"))]
+                self.tables_saved();
+            }
         }
     }
 
@@ -585,7 +596,7 @@ impl App {
     /// Replaces a table with a version from elsewhere, or adds it, in `dir`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn take_from(&mut self, id: &str, saved: store::Saved, dir: Option<PathBuf>) {
-        let (title, modified) = (saved.title.clone(), saved.modified);
+        let (title, modified, pinned) = (saved.title.clone(), saved.modified, saved.pinned);
         let sheet = saved.sheet();
         let Some(i) = self.docs.iter().position(|d| d.id == id) else {
             // An edit elsewhere outlives deleting it here.
@@ -596,6 +607,7 @@ impl App {
             }
             let mut doc = Doc::new(id.into(), title, modified, sheet);
             doc.dir = dir.clone();
+            doc.pinned = pinned;
             store::save_dir(&mut self.prefs, id, dir.as_deref());
             store::save(&mut self.prefs, &doc);
             self.docs.push(doc);
@@ -607,6 +619,7 @@ impl App {
         let doc = &mut self.docs[i];
         (doc.title, doc.modified) = (title, modified);
         doc.dir = dir.clone();
+        doc.pinned = pinned;
         store::save_dir(&mut self.prefs, id, dir.as_deref());
         doc.undo
             .push((std::mem::replace(&mut doc.sheet, sheet), doc.sel));
@@ -643,7 +656,7 @@ impl App {
         Ok(())
     }
 
-    /// The tables in the selected directory that match the search, in list order.
+    /// The tables in the selected directory that match the search, in list order, pinned first.
     pub fn listed(&self) -> impl Iterator<Item = &Doc> {
         let q = self.search.text.trim().to_lowercase();
         let active = self.active_dir();
@@ -652,14 +665,31 @@ impl App {
         } else {
             Box::new(self.docs.iter())
         };
-        docs.filter(move |d| {
-            d.dir == active
-                && (q.is_empty()
-                    || d.title.to_lowercase().contains(&q)
-                    || d.sheet
-                        .cells()
-                        .values()
-                        .any(|c| c.input.to_lowercase().contains(&q)))
-        })
+        let mut found: Vec<&Doc> = docs
+            .filter(move |d| {
+                d.dir == active
+                    && (q.is_empty()
+                        || d.title.to_lowercase().contains(&q)
+                        || d.sheet
+                            .cells()
+                            .values()
+                            .any(|c| c.input.to_lowercase().contains(&q)))
+            })
+            .collect();
+        found.sort_by_key(|d| !d.pinned);
+        found.into_iter()
+    }
+
+    /// Pins a table to the top of its directory, or unpins it.
+    pub fn toggle_pin(&mut self, id: &str, tx: &mut Tx) {
+        self.settle(tx);
+        let Some(i) = self.docs.iter().position(|d| d.id == id) else {
+            return;
+        };
+        self.docs[i].pinned = !self.docs[i].pinned;
+        store::save(&mut self.prefs, &self.docs[i]);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tables_saved();
+        tx.instant();
     }
 }

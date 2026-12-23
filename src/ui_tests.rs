@@ -603,6 +603,68 @@ fn only_the_selected_directory_tables_are_listed() {
 }
 
 #[test]
+fn pinned_tables_come_first_in_their_directory() {
+    let mut w = Window::open();
+    assert!(w.rt.find("pinned-heading").is_none());
+    w.click("table-books");
+    w.click("more");
+    w.rt.resolve_popup(Some("pin")).unwrap();
+    w.frames(2);
+    assert!(w.rt.state.doc().pinned);
+    assert_eq!(w.rt.state.listed().next().unwrap().id, "books");
+    assert!(w.rt.find("pinned-heading").is_some());
+
+    w.click("table-trip");
+    w.click("more");
+    w.rt.resolve_popup(Some("pin")).unwrap();
+    w.frames(2);
+    let listed: Vec<(&str, bool)> =
+        w.rt.state.listed().map(|d| (d.id.as_str(), d.pinned)).collect();
+    assert_eq!(listed.len(), 4);
+    assert!(listed[0].1 && listed[1].1);
+    assert!(!listed[2].1 && !listed[3].1);
+    assert!(w.rt.find("tables-heading").is_some());
+    let saved = store::load(&w.rt.state.prefs).unwrap();
+    assert!(saved.iter().find(|d| d.id == "trip").unwrap().pinned);
+    assert!(saved.iter().find(|d| d.id == "books").unwrap().pinned);
+
+    // Pinned state belongs to the directory: another directory starts with none pinned.
+    let one = PathBuf::from("/tmp/tablenote-ui-pin-dir");
+    w.rt.update(|app, tx| {
+        app.add_directory(one.clone(), tx);
+        assert!(app.move_doc_to("budget", Some(one.clone()), tx));
+        assert!(app.select_directory(Some(one.clone()), tx));
+    });
+    w.frames(2);
+    assert!(w.rt.find("pinned-heading").is_none());
+    assert!(w.rt.find("table-budget").is_some());
+    assert!(w.rt.find("table-trip").is_none());
+
+    // Returning to the local directory restores its pinned tables first.
+    w.click("storage");
+    w.rt.resolve_popup(Some("dir:local")).unwrap();
+    w.frames(2);
+    assert!(w.rt.find("pinned-heading").is_some());
+    assert!(w.rt.find("table-trip").is_some());
+    assert!(w.rt.find("table-budget").is_none());
+
+    // Unpinning via the menu moves tables back below the pinned section.
+    w.click("table-books");
+    w.click("more");
+    w.rt.resolve_popup(Some("pin")).unwrap();
+    w.frames(2);
+    assert!(!w.rt.state.docs.iter().find(|d| d.id == "books").unwrap().pinned);
+    assert!(w.rt.state.listed().next().unwrap().id == "trip");
+    assert!(w.rt.find("pinned-heading").is_some());
+    w.click("table-trip");
+    w.click("more");
+    w.rt.resolve_popup(Some("pin")).unwrap();
+    w.frames(2);
+    assert!(w.rt.find("pinned-heading").is_none());
+    assert!(w.rt.find("tables-heading").is_none());
+}
+
+#[test]
 fn selected_columns_sort_by_any_one_of_them() {
     let mut w = Window::blank();
     let rows = "Item\tCost\tTwice\tNote\n\

@@ -837,15 +837,23 @@ impl App {
         let Some(target) = self.valid_directory(target) else {
             return false;
         };
-        let Some((title, sheet, origin)) = self.docs.iter().find(|d| d.id == id).map(|d| {
-            (d.title.clone(), d.sheet.clone(), d.dir.clone())
-        }) else {
+        let Some((title, sheet, origin, pinned)) =
+            self.docs.iter().find(|d| d.id == id).map(|d| {
+                (
+                    d.title.clone(),
+                    d.sheet.clone(),
+                    d.dir.clone(),
+                    d.pinned,
+                )
+            })
+        else {
             return false;
         };
         if origin == target {
             return false;
         }
         self.add_doc_in(&title, sheet, target);
+        self.docs[0].pinned = pinned;
         let doc = &self.docs[0];
         store::save(&mut self.prefs, doc);
         store::save_ids(&mut self.prefs, &self.docs);
@@ -1500,6 +1508,21 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("prefs.json")
+    }
+
+    #[test]
+    fn pinned_state_travels_with_the_table() {
+        let shared = Shared::new("pin-sync");
+        let (mut a, mut b) = (Mac::joined(&shared), Mac::joined(&shared));
+        a.app.toggle_pin("trip", &mut a.tx);
+        a.sync();
+        b.sync();
+        assert!(a.doc("trip").unwrap().pinned);
+        assert!(b.doc("trip").unwrap().pinned);
+        assert!(!b.doc("books").unwrap().pinned);
+        let saved = Saved::parse(&std::fs::read_to_string(file(&shared.0, "trip")).unwrap())
+            .unwrap();
+        assert!(saved.pinned);
     }
 
     #[test]

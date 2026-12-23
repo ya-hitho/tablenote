@@ -15,6 +15,7 @@ tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](h
 - CSV import and export.
 - Multiple directories at once: keep tables in the local default and any number of folders or cloud drives such as Dropbox, Nextcloud, ownCloud, Google Drive, pCloudDrive or Proton Drive. Selecting a directory from the storage menu shows only that directory's tables and sets where new tables go. Each table belongs to one directory.
 - Move or copy any table to another directory from its list context menu or the More menu. Moving the open table follows it to the new directory; copying creates a separate table there. Tables in other directories stay hidden until that directory is selected.
+- Pin tables to keep them at the top of their directory in a Pinned section. Pin or unpin from a table's context menu or the More menu; the pin state stays with the table and syncs with its file.
 - A built-in MCP server, so you can modify tables from Claude Code, Codex or another MCP client.
 
 tablenote is written in Rust with [Rune](https://github.com/anomalyco/rune).

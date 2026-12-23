@@ -665,9 +665,19 @@ fn directory_menu(app: &App, id: &str, prefix: &str) -> PopupMenu {
     menu
 }
 
+fn pin_label(app: &App, id: &str) -> &'static str {
+    if app.docs.iter().any(|d| d.id == id && d.pinned) {
+        "Unpin Table"
+    } else {
+        "Pin Table"
+    }
+}
+
 /// The menu on a table in the list.
 pub fn entry_menu(app: &App, id: &str) -> PopupMenu {
     PopupMenu::new()
+        .item(PopupItem::new("pin", pin_label(app, id)))
+        .separator()
         .item(PopupItem::new("duplicate", "Duplicate"))
         .separator()
         .submenu("Move to Directory", directory_menu(app, id, "move"))
@@ -679,6 +689,10 @@ pub fn entry_menu(app: &App, id: &str) -> PopupMenu {
 /// Runs an item from a table's menu. Returns whether it took the item.
 pub fn entry_pick(s: &mut App, id: &str, picked: Option<&str>, tx: &mut Tx) -> bool {
     match picked {
+        Some("pin") => {
+            s.toggle_pin(id, tx);
+            true
+        }
         Some("duplicate") => {
             s.duplicate_doc(id, tx);
             true
@@ -852,10 +866,12 @@ pub fn more_menu(app: &App) -> PopupMenu {
     let m = m
         .item(PopupItem::new("import", "Import CSV…"))
         .item(PopupItem::new("export", "Export CSV…"));
+    let id = &app.doc().id;
     m.item(PopupItem::new("copy-csv", "Copy Table as CSV"))
         .separator()
-        .submenu("Move to Directory", directory_menu(app, &app.doc().id, "move"))
-        .submenu("Copy to Directory", directory_menu(app, &app.doc().id, "copy"))
+        .item(PopupItem::new("pin", pin_label(app, id)))
+        .submenu("Move to Directory", directory_menu(app, id, "move"))
+        .submenu("Copy to Directory", directory_menu(app, id, "copy"))
         .separator()
         .item(PopupItem::new("duplicate", "Duplicate Table"))
         .item(PopupItem::new("delete", "Delete Table").destructive(true))

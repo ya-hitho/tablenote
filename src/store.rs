@@ -17,6 +17,8 @@ pub struct Doc {
     pub title: String,
     /// The directory the table belongs to, or `None` for the local default.
     pub dir: Option<PathBuf>,
+    /// Whether the table is pinned at the top of its directory.
+    pub pinned: bool,
     /// Milliseconds since 1970, UTC.
     pub modified: i64,
     pub sheet: Sheet,
@@ -48,6 +50,7 @@ impl Doc {
             id,
             title,
             dir: None,
+            pinned: false,
             modified,
             sheet,
             undo: Vec::new(),
@@ -72,6 +75,8 @@ impl Doc {
 pub struct Saved {
     pub title: String,
     pub modified: i64,
+    #[serde(default)]
+    pub pinned: bool,
     header: bool,
     widths: Vec<(u32, f32)>,
     #[serde(default)]
@@ -86,6 +91,7 @@ impl Saved {
         Self {
             title: doc.title.clone(),
             modified: doc.modified,
+            pinned: doc.pinned,
             header: doc.sheet.header,
             widths: doc.sheet.widths().iter().map(|(c, w)| (*c, *w)).collect(),
             heights: doc.sheet.heights().iter().map(|(r, h)| (*r, *h)).collect(),
@@ -151,9 +157,10 @@ pub fn load(prefs: &Prefs) -> Option<Vec<Doc>> {
     let ids: String = prefs.get(IDS)?;
     let docs = ids.split_whitespace().filter_map(|id| {
         let saved = Saved::parse(&prefs.get::<String>(&key(id))?)?;
-        let (title, modified) = (saved.title.clone(), saved.modified);
+        let (title, modified, pinned) = (saved.title.clone(), saved.modified, saved.pinned);
         let mut doc = Doc::new(id.into(), title, modified, saved.sheet());
         doc.dir = load_dir(prefs, id);
+        doc.pinned = pinned;
         Some(doc)
     });
     Some(docs.collect())
@@ -305,9 +312,11 @@ pub fn load_deleted(prefs: &mut Prefs, now: i64) -> Vec<Deleted> {
         let saved = prefs.get::<String>(&key(id)).and_then(|s| Saved::parse(&s));
         match saved {
             Some(saved) if now - at < KEEP_MS => {
-                let (title, modified) = (saved.title.clone(), saved.modified);
+                let (title, modified, pinned) =
+                    (saved.title.clone(), saved.modified, saved.pinned);
                 let mut doc = Doc::new(id.into(), title, modified, saved.sheet());
                 doc.dir = load_dir(prefs, id);
+                doc.pinned = pinned;
                 kept.push(Deleted { doc, at });
             }
             _ => drop(remove(prefs, id)),
