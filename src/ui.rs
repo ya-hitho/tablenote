@@ -149,11 +149,11 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
                 .color(t.text)
                 .grow(1.0)
         })
+        .child(icon_button(t, "new", "New Table", &icons::COMPOSE, false).on_press(command("new")))
         .child(
             icon_button(t, "hide-sidebar", "Hide Sidebar", &icons::SIDEBAR, false)
                 .on_press(command("sidebar")),
-        )
-        .child(icon_button(t, "new", "New Table", &icons::COMPOSE, false).on_press(command("new")));
+        );
 
     let query = &app.search.text;
     let mut search = row()
