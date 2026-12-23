@@ -723,6 +723,29 @@ fn footer_directory_label_does_not_overlap_recently_deleted() {
 }
 
 #[test]
+fn selected_added_directory_has_a_remove_button() {
+    let mut w = Window::open();
+    assert!(w.rt.find("remove-directory").is_none());
+    for dir in [
+        PathBuf::from("/tmp/tablenote-ui-remove-local"),
+        PathBuf::from("rclone:test:Tables"),
+    ] {
+        w.rt.update(|app, tx| {
+            app.add_directory(dir.clone(), tx);
+            assert!(app.select_directory(Some(dir.clone()), tx));
+        });
+        w.frames(2);
+        assert!(w.rt.find("remove-directory").is_some());
+        w.click("remove-directory");
+        assert!(w.rt.state.link.folders.is_empty());
+        assert_eq!(w.rt.state.link.active, None);
+        assert_eq!(w.rt.state.doc().dir, None);
+        assert!(w.rt.state.docs.iter().all(|d| d.dir.is_none()));
+        assert!(w.rt.find("remove-directory").is_none());
+    }
+}
+
+#[test]
 fn recently_deleted_follows_the_selected_directory() {
     let mut w = Window::open();
     let trash_count = |w: &Window| -> Option<String> {

@@ -87,7 +87,7 @@ pub struct App {
     /// The list shows the deleted tables instead.
     pub showing_deleted: bool,
     /// Tables deleted since the last edit, which Undo brings back, last one first.
-    undeletes: Vec<String>,
+    pub(crate) undeletes: Vec<String>,
     pub clip: Option<Clip>,
     pub hold: Option<Hold>,
     /// The sheet before a live row or column resize, for one undo step across a selection.
@@ -116,7 +116,7 @@ pub struct App {
     /// When unsaved edits are due to be written, on the window's clock.
     save_at: Option<f64>,
     /// The ids of the tables those edits are in.
-    unsaved: Vec<String>,
+    pub(crate) unsaved: Vec<String>,
 }
 
 pub fn now_ms() -> i64 {
@@ -277,7 +277,7 @@ impl App {
         self.doc().sel
     }
 
-    fn show(&mut self, i: usize) {
+    pub(crate) fn show(&mut self, i: usize) {
         self.open = i;
         self.title = TextEdit::new(self.doc().title.clone());
         self.editing = None;
@@ -477,7 +477,7 @@ impl App {
     }
 
     /// Adds an empty table to `dir`, saved at once.
-    fn add_blank_in(&mut self, dir: Option<PathBuf>) -> String {
+    pub(crate) fn add_blank_in(&mut self, dir: Option<PathBuf>) -> String {
         let id = self.add_doc_in("", Sheet::default(), dir);
         if let Some(doc) = self.docs.iter().find(|d| d.id == id) {
             store::save(&mut self.prefs, doc);

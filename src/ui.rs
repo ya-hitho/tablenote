@@ -285,6 +285,9 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
     #[cfg(not(target_arch = "wasm32"))]
     {
         bottom = bottom.child(storage(app, t).grow(1.0).min_w(0.0));
+        if app.can_remove_active_directory() {
+            bottom = bottom.child(remove_directory_button(t).shrink_by(0.0));
+        }
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -435,6 +438,23 @@ fn storage(app: &App, t: &Theme) -> El {
             }
         });
     })
+}
+
+/// Removes the selected directory from tablenote without touching its files.
+#[cfg(not(target_arch = "wasm32"))]
+fn remove_directory_button(t: &Theme) -> El {
+    el().key("remove-directory")
+        .role("button")
+        .label("Remove directory from tablenote")
+        .help("Remove from tablenote. Files stay in place.")
+        .focusable(true)
+        .size(24.0, 24.0)
+        .center()
+        .radius(6.0)
+        .hover(t.hover)
+        .press(t.press)
+        .child(icon(&icons::CLOSE, 13.0).color(t.muted))
+        .on_press(command("remove-directory"))
 }
 
 /// A heading above the tables kept in one directory.
