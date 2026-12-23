@@ -397,34 +397,83 @@ fn fill_drag(app: &mut App, d: &mut Drag, tx: &mut Tx) {
     }
 }
 
+/// The columns a column resize covers: just `col`, or the selected columns when the selection
+/// spans several columns. A selection of only whole rows does not turn the resize into a bulk one.
+fn resized_cols(app: &App, col: u32) -> (u32, u32) {
+    let r = app.sel().rect();
+    let sheet = app.sheet();
+    let all_rows = r.min.row == 0 && r.max.row + 1 == sheet.rows();
+    let all_cols = r.min.col == 0 && r.max.col + 1 == sheet.cols();
+    let only_rows = all_cols && !all_rows;
+    if r.cols() > 1 && (r.min.col..=r.max.col).contains(&col) && !only_rows {
+        (r.min.col, r.max.col)
+    } else {
+        (col, col)
+    }
+}
+
+/// The rows a row resize covers: just `row`, or the selected rows when the selection spans
+/// several rows. A selection of only whole columns does not turn the resize into a bulk one.
+fn resized_rows(app: &App, row: u32) -> (u32, u32) {
+    let r = app.sel().rect();
+    let sheet = app.sheet();
+    let all_rows = r.min.row == 0 && r.max.row + 1 == sheet.rows();
+    let all_cols = r.min.col == 0 && r.max.col + 1 == sheet.cols();
+    let only_cols = all_rows && !all_cols;
+    if r.rows() > 1 && (r.min.row..=r.max.row).contains(&row) && !only_cols {
+        (r.min.row, r.max.row)
+    } else {
+        (row, row)
+    }
+}
+
 fn resize(app: &mut App, d: &mut Drag, tx: &mut Tx, col: u32) {
+    let cols = resized_cols(app, col);
     match d.phase {
         Phase::Down if d.clicks == 2 => {
-            let w = fitted_width(app, col);
-            app.change(tx, |s| s.set_width(col, w));
+            let widths: Vec<(u32, f32)> = (cols.0..=cols.1)
+                .map(|c| (c, fitted_width(app, c)))
+                .collect();
+            app.change(tx, |s| {
+                for (c, w) in widths {
+                    s.set_width(c, w);
+                }
+            });
         }
         Phase::Down => {
+            app.resize_before = Some(app.sheet().clone());
             app.hold = Some(Hold::Resize {
                 col,
                 from: app.sheet().width(col),
-            })
+            });
         }
         Phase::Move => {
             if let Some(Hold::Resize { from, .. }) = app.hold {
                 let w = from + d.dx / zoom(app);
-                app.doc_mut().sheet.set_width(col, w);
+                {
+                    let sheet = &mut app.doc_mut().sheet;
+                    for c in cols.0..=cols.1 {
+                        sheet.set_width(c, w);
+                    }
+                }
                 app.band = band(app);
                 tx.instant();
             }
         }
         Phase::Up => {
-            // The drag changed the width as it went; replay it as one change to undo.
-            if let Some(Hold::Resize { from, .. }) = app.hold.take() {
+            // The drag changed the widths as it went; replay the selection as one change to undo.
+            if let Some(before) = app.resize_before.take() {
                 let to = app.sheet().width(col);
-                if to != from {
-                    app.doc_mut().sheet.set_width(col, from);
-                    app.change(tx, |s| s.set_width(col, to));
+                let changed = (cols.0..=cols.1).any(|c| app.sheet().width(c) != before.width(c));
+                if changed {
+                    app.doc_mut().sheet = before;
+                    app.change(tx, |s| {
+                        for c in cols.0..=cols.1 {
+                            s.set_width(c, to);
+                        }
+                    });
                 }
+                app.hold = None;
                 tx.instant();
             }
         }
@@ -432,33 +481,48 @@ fn resize(app: &mut App, d: &mut Drag, tx: &mut Tx, col: u32) {
 }
 
 fn resize_row(app: &mut App, d: &mut Drag, tx: &mut Tx, row: u32) {
+    let rows = resized_rows(app, row);
     match d.phase {
         Phase::Down if d.clicks == 2 => {
             app.change(tx, |s| {
-                s.set_row_height(row, crate::engine::sheet::DEFAULT_ROW_HEIGHT)
+                for r in rows.0..=rows.1 {
+                    s.set_row_height(r, crate::engine::sheet::DEFAULT_ROW_HEIGHT);
+                }
             });
         }
         Phase::Down => {
+            app.resize_before = Some(app.sheet().clone());
             app.hold = Some(Hold::ResizeRow {
                 row,
                 from: app.sheet().row_height(row),
-            })
+            });
         }
         Phase::Move => {
             if let Some(Hold::ResizeRow { from, .. }) = app.hold {
                 let h = from + d.dy / zoom(app);
-                app.doc_mut().sheet.set_row_height(row, h);
+                {
+                    let sheet = &mut app.doc_mut().sheet;
+                    for r in rows.0..=rows.1 {
+                        sheet.set_row_height(r, h);
+                    }
+                }
                 app.band = band(app);
                 tx.instant();
             }
         }
         Phase::Up => {
-            if let Some(Hold::ResizeRow { from, .. }) = app.hold.take() {
+            if let Some(before) = app.resize_before.take() {
                 let to = app.sheet().row_height(row);
-                if to != from {
-                    app.doc_mut().sheet.set_row_height(row, from);
-                    app.change(tx, |s| s.set_row_height(row, to));
+                let changed = (rows.0..=rows.1).any(|r| app.sheet().row_height(r) != before.row_height(r));
+                if changed {
+                    app.doc_mut().sheet = before;
+                    app.change(tx, |s| {
+                        for r in rows.0..=rows.1 {
+                            s.set_row_height(r, to);
+                        }
+                    });
                 }
+                app.hold = None;
                 tx.instant();
             }
         }

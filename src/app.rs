@@ -83,6 +83,8 @@ pub struct App {
     undeletes: Vec<String>,
     pub clip: Option<Clip>,
     pub hold: Option<Hold>,
+    /// The sheet before a live row or column resize, for one undo step across a selection.
+    pub resize_before: Option<Sheet>,
     /// Return goes back to the column a run of Tabs began in.
     pub tab_from: Option<u32>,
     /// The grid's scroll offset, updated as it scrolls without redrawing the view.
@@ -156,6 +158,7 @@ impl App {
             undeletes: Vec::new(),
             clip: None,
             hold: None,
+            resize_before: None,
             tab_from: None,
             scroll: Rc::default(),
             viewport: [0.0, 0.0, 900.0, 700.0],
@@ -222,6 +225,7 @@ impl App {
         self.editing = None;
         self.popover = None;
         self.hold = None;
+        self.resize_before = None;
         self.tab_from = None;
         self.scroll.set([0.0, 0.0]);
         self.recalc();

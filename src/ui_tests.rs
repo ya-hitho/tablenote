@@ -295,6 +295,70 @@ fn a_column_drags_wider_and_undoes_in_one_step() {
 }
 
 #[test]
+fn dragging_a_selected_column_resizes_all_selected_columns() {
+    let mut w = Window::blank();
+    w.rt.update(|app, _| {
+        let s = &mut app.doc_mut().sheet;
+        s.set_width(0, 80.0);
+        s.set_width(1, 120.0);
+        s.set_width(2, 100.0);
+    });
+    w.frames(1);
+    let a = w.rt.find("col-0").unwrap();
+    let c = w.rt.find("col-2").unwrap();
+    w.drag(a, c);
+    let (x, y) = w.rt.find("resize-1").unwrap();
+    w.drag((x, y), (x + 30.0, y));
+    let widths = |w: &Window| [0, 1, 2, 3].map(|c| w.rt.state.sheet().width(c));
+    assert_eq!(widths(&w), [150.0, 150.0, 150.0, 104.0]);
+    w.cmd('z');
+    assert_eq!(widths(&w), [80.0, 120.0, 100.0, 104.0]);
+}
+
+#[test]
+fn dragging_selected_rows_resizes_all_selected_rows() {
+    let mut w = Window::blank();
+    w.keys("a\nb\nc\nd\n");
+    w.rt.update(|app, _| {
+        let s = &mut app.doc_mut().sheet;
+        s.set_row_height(0, 30.0);
+        s.set_row_height(1, 28.0);
+        s.set_row_height(2, 34.0);
+    });
+    w.frames(1);
+    let a = w.rt.find("row-1").unwrap();
+    let c = w.rt.find("row-3").unwrap();
+    w.drag(a, c);
+    let (x, y) = w.rt.find("row-resize-1").unwrap();
+    w.drag((x, y), (x, y + 22.0));
+    let heights = |w: &Window| [0, 1, 2, 3, 4].map(|r| w.rt.state.sheet().row_height(r));
+    assert_eq!(heights(&w), [30.0, 50.0, 50.0, 50.0, 26.0]);
+    w.cmd('z');
+    assert_eq!(heights(&w), [30.0, 28.0, 34.0, 26.0, 26.0]);
+}
+
+#[test]
+fn a_selected_block_resizes_its_columns_and_rows_together() {
+    let mut w = Window::blank();
+    w.keys("A\tB\tC\tD\n1\t2\t3\t4\n5\t6\t7\t8\n9\t10\t11\t12\n");
+    w.drag(w.at("A1"), w.at("C3"));
+    let (x, y) = w.rt.find("resize-1").unwrap();
+    w.drag((x, y), (x + 20.0, y));
+    let widths = |w: &Window| [0, 1, 2, 3].map(|c| w.rt.state.sheet().width(c));
+    assert_eq!(widths(&w), [124.0, 124.0, 124.0, 104.0]);
+    let (x, y) = w.rt.find("row-resize-1").unwrap();
+    w.drag((x, y), (x, y + 20.0));
+    let heights = |w: &Window| [0, 1, 2, 3].map(|r| w.rt.state.sheet().row_height(r));
+    assert_eq!(heights(&w), [46.0, 46.0, 46.0, 26.0]);
+    assert_eq!(widths(&w), [124.0, 124.0, 124.0, 104.0]);
+    w.cmd('z');
+    assert_eq!(heights(&w), [26.0, 26.0, 26.0, 26.0]);
+    assert_eq!(widths(&w), [124.0, 124.0, 124.0, 104.0]);
+    w.cmd('z');
+    assert_eq!(widths(&w), [104.0, 104.0, 104.0, 104.0]);
+}
+
+#[test]
 fn a_menu_command_and_a_colour_apply_to_the_whole_selection() {
     let mut w = Window::blank();
     w.keys("0.5\n0.25\n");
