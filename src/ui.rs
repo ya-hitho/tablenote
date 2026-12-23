@@ -716,7 +716,7 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
         Value::Bool(_) | Value::Err(_) => HAlign::Center,
         _ => HAlign::Left,
     }));
-    let mut left = row().grow(1.0).min_w(0.0).items_center().gap(8.0);
+    let mut left = row().grow(1.0).min_w(0.0).items_center().gap(6.0);
     if !app.sidebar {
         left = left.child(
             icon_button(t, "show-sidebar", "Show Sidebar", &icons::SIDEBAR, false)
@@ -806,7 +806,6 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                 (s.more_colors, s.over_color) = (false, None);
             })
     };
-    let gap = || el().w(10.0);
     row()
         .key("toolbar")
         .role("toolbar")
@@ -824,7 +823,7 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                 .instant_changes()
                 .motion(Spring::NONE)
                 .items_center()
-                .gap(2.0)
+                .gap(6.0)
                 .child(format)
                 .child(
                     icon_button(t, "more-decimals", "More Decimals", &icons::DECIMAL_MORE, false)
@@ -834,7 +833,6 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                     icon_button(t, "fewer-decimals", "Fewer Decimals", &icons::DECIMAL_FEWER, false)
                         .on_press(command("fewer-decimals")),
                 )
-                .child(gap())
                 .child(
                     icon_button(t, "bold", "Bold", &icons::BOLD, style.bold)
                         .on_press(command("bold")),
@@ -859,7 +857,6 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                         .fill
                         .map_or(t.press, |c| t.fill(c).mix(t.ink(c), 0.35)),
                 ))
-                .child(gap())
                 .child(align_button(
                     "left",
                     "Align Left",
@@ -878,7 +875,6 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                     &icons::RIGHT,
                     HAlign::Right,
                 ))
-                .child(gap())
                 .child(
                     icon_button(t, "total", "Insert Total", &icons::SUM, false).on_press(
                         |_: &mut App, tx: &mut Tx| open_menu(tx, actions::total_menu(), "total"),
@@ -889,7 +885,6 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                         |s: &mut App, tx: &mut Tx| open_menu(tx, actions::more_menu(s), "more"),
                     ),
                 )
-                .child(gap())
                 .child({
                     let (icon, label) = match app.theme {
                         crate::theme::ThemeMode::System => (&icons::CONTRAST, "Theme: System"),
@@ -903,7 +898,7 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                 })
                 .child(
                     button(t, "zoom", "Zoom")
-                        .px(8.0)
+                        .px(5.0)
                         .child(
                             text(format!("{}%", app.zoom))
                                 .font(font(12.0, 500.0))
