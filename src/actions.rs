@@ -5,7 +5,7 @@ use rune::{Key, KeyEvent, PopupItem, PopupMenu, Tx};
 use crate::app::{App, Clip, Popover};
 use crate::edit::Place;
 use crate::engine::{
-    Cell, Format, HAlign, Pos, Rect, Splice, Style, Tint, Value, col_name, delimited,
+    Cell, DateStyle, Format, HAlign, Pos, Rect, Splice, Style, Tint, Value, col_name, delimited,
 };
 use crate::grid;
 use crate::money::Money;
@@ -218,6 +218,12 @@ impl App {
             "accounting" => self.format(Format::Accounting, tx),
             "percent" => self.format(Format::Percent, tx),
             "date" => self.format(Format::Date, tx),
+            "date-short" => self.date_style(DateStyle::Short, tx),
+            "date-medium" => self.date_style(DateStyle::Medium, tx),
+            "date-long" => self.date_style(DateStyle::Long, tx),
+            "date-iso" => self.date_style(DateStyle::Iso, tx),
+            "date-slash" => self.date_style(DateStyle::DayMonthYear, tx),
+            "date-month-year" => self.date_style(DateStyle::MonthYear, tx),
             "text" => self.format(Format::Text, tx),
             "more-decimals" => self.decimals(1, tx),
             "fewer-decimals" => self.decimals(-1, tx),
@@ -294,6 +300,11 @@ impl App {
             .map_or(self.style().format, |c| c.format)
     }
 
+    /// How the active cell writes its date.
+    pub fn shown_date_style(&self) -> DateStyle {
+        self.style().date_style
+    }
+
     pub fn restyle(&mut self, tx: &mut Tx, f: impl Fn(&mut Style)) {
         let r = self.sel().rect();
         self.change(tx, |s| s.restyle(r, f));
@@ -331,6 +342,13 @@ impl App {
         self.restyle(tx, move |st| {
             st.format = format;
             st.decimals = None;
+        });
+    }
+
+    fn date_style(&mut self, style: DateStyle, tx: &mut Tx) {
+        self.restyle(tx, move |st| {
+            st.format = Format::Date;
+            st.date_style = style;
         });
     }
 
@@ -834,6 +852,23 @@ pub fn format_menu(app: &App) -> PopupMenu {
         .item(item("percent", "Percent", Format::Percent))
         .item(item("date", "Date", Format::Date))
         .item(item("text", "Plain Text", Format::Text))
+}
+
+pub fn date_style_menu(app: &App) -> PopupMenu {
+    let now = app.shown_date_style();
+    let entries = DateStyle::ALL.into_iter().map(|style| {
+        let id = match style {
+            DateStyle::Short => "date-short",
+            DateStyle::Medium => "date-medium",
+            DateStyle::Long => "date-long",
+            DateStyle::Iso => "date-iso",
+            DateStyle::DayMonthYear => "date-slash",
+            DateStyle::MonthYear => "date-month-year",
+        };
+        PopupItem::new(id, format!("{} ({})", style.label(), style.pattern()))
+            .checked(now == style)
+    });
+    PopupMenu::new().items(entries)
 }
 
 pub fn theme_menu(app: &App) -> PopupMenu {

@@ -3,7 +3,7 @@
 tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](https://github.com/taylorotwell/tables) for macOS. It is like Apple Notes for Excel.
 
 - Currency symbols, number separators and date names follow the system locale (`LC_MONETARY`, `LC_NUMERIC` and `LC_TIME`), with `Rp` for Indonesian locales and as the fallback.
-- Currency, accounting, percent and date formats, text styles, and cell colors. Accounting keeps the currency at the left edge and the amount right-aligned with negatives in parentheses.
+- Currency, accounting, percent and date formats, text styles, and cell colors. Accounting keeps the currency at the left edge and the amount right-aligned with negatives in parentheses. Choosing Date shows a date style selector on the toolbar: Short Date (`dd-mm-yy`), Medium Date, Long Date (`dddd, dd mmmm yyyy`), ISO Date (`yyyy-mm-dd`), Day/Month/Year (`dd/mm/yyyy`), and Month and Year (`mmmm yyyy`).
 - System, light and dark themes, chosen from the toolbar or the View menu and remembered across launches.
 - The window title follows the name of the open table.
 - Over 100 of the functions you already know, from `SUM` and `IF` to `XLOOKUP`.

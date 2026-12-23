@@ -906,6 +906,21 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
         .child(text(format_name).font(font(13.0, 500.0)).color(t.muted))
         .child(icon(&icons::CHEVRON, 14.0).color(t.muted))
         .on_press(|s: &mut App, tx: &mut Tx| open_menu(tx, actions::format_menu(s), "format"));
+    let date_style = (app.shown_format() == Format::Date).then(|| {
+        button(t, "date-style", "Date Format")
+            .pl(10.0)
+            .pr(5.0)
+            .gap(2.0)
+            .child(
+                text(app.shown_date_style().label())
+                    .font(font(13.0, 500.0))
+                    .color(t.muted),
+            )
+            .child(icon(&icons::CHEVRON, 14.0).color(t.muted))
+            .on_press(|s: &mut App, tx: &mut Tx| {
+                open_menu(tx, actions::date_style_menu(s), "date-style")
+            })
+    });
     let align_button = |key: &'static str, label: &str, glyph, a| {
         icon_button(t, key, label, glyph, align == Some(a)).on_press(command(key))
     };
@@ -946,6 +961,7 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                 .items_center()
                 .gap(6.0)
                 .child(format)
+                .children(date_style)
                 .child(
                     icon_button(t, "more-decimals", "More Decimals", &icons::DECIMAL_MORE, false)
                         .on_press(command("more-decimals")),

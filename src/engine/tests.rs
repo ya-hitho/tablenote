@@ -428,6 +428,44 @@ fn numbers_and_dates_follow_the_system_locale() {
 }
 
 #[test]
+fn date_styles_write_the_chosen_form() {
+    let day = date::serial(2026, 12, 24);
+    let cases = [
+        (DateStyle::Short, "24-12-26".to_string()),
+        (DateStyle::Medium, date::display(day).unwrap()),
+        (
+            DateStyle::Long,
+            date::pattern(day, "dddd, dd mmmm yyyy").unwrap(),
+        ),
+        (DateStyle::Iso, "2026-12-24".to_string()),
+        (DateStyle::DayMonthYear, "24/12/2026".to_string()),
+        (
+            DateStyle::MonthYear,
+            date::pattern(day, "mmmm yyyy").unwrap(),
+        ),
+    ];
+    for (style, expected) in &cases {
+        assert_eq!(style.format(day).as_deref(), Some(expected.as_str()));
+        assert_eq!(
+            value::display_with_date(
+                &Value::Num(day),
+                Format::Date,
+                None,
+                *style
+            ),
+            *expected
+        );
+        let mut s = sheet(&[("A1", "2026-12-24")]);
+        s.restyle(rect("A1"), |st| {
+            st.format = Format::Date;
+            st.date_style = *style;
+        });
+        assert_eq!(shown(&s, "A1"), *expected);
+    }
+    assert_eq!(date::DateStyle::ALL.len(), 6);
+}
+
+#[test]
 fn accounting_shows_the_symbol_separately_from_the_amount() {
     let mut s = sheet(&[
         ("A1", "1200"),

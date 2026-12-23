@@ -934,7 +934,15 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32, h: f32) -> Ve
     let merged = sheet.merge_at(p).is_some();
     if let Value::Num(n) = value {
         if need > room && !style.wrap {
-            shown = squeeze(app, *n, format, style.decimals, room, style.bold);
+            shown = squeeze(
+                app,
+                *n,
+                format,
+                style.decimals,
+                style.date_style,
+                room,
+                style.bold,
+            );
         }
     } else if need > room && align != HAlign::Center && !style.wrap && !merged {
         // Text runs on over empty neighbours.
@@ -1006,6 +1014,7 @@ fn squeeze(
     n: f64,
     format: Format,
     decimals: Option<u8>,
+    date_style: crate::engine::DateStyle,
     room: f32,
     bold: bool,
 ) -> String {
@@ -1025,7 +1034,7 @@ fn squeeze(
             }
         }
     }
-    let shown = value::display(&Value::Num(n), format, decimals);
+    let shown = value::display_with_date(&Value::Num(n), format, decimals, date_style);
     // The width is an estimate, so allow a little over before giving up on the number.
     if text_width(app, &shown, bold) <= room + 5.0 * zoom(app) {
         shown

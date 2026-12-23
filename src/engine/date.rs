@@ -4,6 +4,8 @@
 
 use std::sync::OnceLock;
 
+use serde::{Deserialize, Serialize};
+
 const EN_MONTHS_SHORT: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -69,6 +71,61 @@ const ID_WEEKDAYS_LONG: [&str; 7] = [
 
 /// Serial of the Unix epoch.
 pub const UNIX_EPOCH: f64 = 25_569.0;
+
+/// How a date is written in a cell. Medium matches the long-standing locale-aware rendering.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DateStyle {
+    Short,
+    #[default]
+    Medium,
+    Long,
+    Iso,
+    DayMonthYear,
+    MonthYear,
+}
+
+impl DateStyle {
+    pub const ALL: [Self; 6] = [
+        Self::Short,
+        Self::Medium,
+        Self::Long,
+        Self::Iso,
+        Self::DayMonthYear,
+        Self::MonthYear,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Short => "Short Date",
+            Self::Medium => "Medium Date",
+            Self::Long => "Long Date",
+            Self::Iso => "ISO Date",
+            Self::DayMonthYear => "Day/Month/Year",
+            Self::MonthYear => "Month and Year",
+        }
+    }
+
+    /// The spreadsheet date pattern this style uses for its hint.
+    pub fn pattern(self) -> &'static str {
+        match self {
+            Self::Short => "dd-mm-yy",
+            Self::Medium if day_first() => "d mmm yyyy",
+            Self::Medium => "mmm d, yyyy",
+            Self::Long => "dddd, dd mmmm yyyy",
+            Self::Iso => "yyyy-mm-dd",
+            Self::DayMonthYear => "dd/mm/yyyy",
+            Self::MonthYear => "mmmm yyyy",
+        }
+    }
+
+    pub fn format(self, serial: f64) -> Option<String> {
+        if self == Self::Medium {
+            display(serial)
+        } else {
+            pattern(serial, self.pattern())
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 struct DateLocale {
@@ -315,6 +372,11 @@ pub fn display(serial: f64) -> Option<String> {
             if h < 12 { "AM" } else { "PM" }
         ))
     }
+}
+
+/// A date written in `style`.
+pub fn styled(serial: f64, style: DateStyle) -> Option<String> {
+    style.format(serial)
 }
 
 /// The time of day as the locale writes it.

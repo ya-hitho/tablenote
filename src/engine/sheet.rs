@@ -14,6 +14,7 @@ use super::eval::{Computed, Env, Values};
 use super::parse::{self, Expr};
 use super::refs::{MAX_COLS, MAX_ROWS, Pos, Rect, Splice};
 use super::tailwind::{HUES, STEPS};
+use super::date::DateStyle;
 use super::value::{self, ErrorKind, Format, Value};
 
 /// A cell's colour, saved by name.
@@ -128,6 +129,8 @@ pub struct Style {
     pub format: Format,
     #[serde(skip_serializing_if = "is_default")]
     pub decimals: Option<u8>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub date_style: DateStyle,
     #[serde(skip_serializing_if = "is_default")]
     pub wrap: bool,
 }
@@ -990,7 +993,8 @@ impl Calc {
     /// What a cell shows.
     pub fn display(&self, sheet: &Sheet, p: Pos) -> String {
         self.values.get(&p).map_or_else(String::new, |c| {
-            value::display(&c.value, c.format, sheet.style(p).decimals)
+            let style = sheet.style(p);
+            value::display_with_date(&c.value, c.format, style.decimals, style.date_style)
         })
     }
 

@@ -1114,6 +1114,94 @@ fn zoom_changes_by_five_percent_per_key_and_stays_in_range() {
     assert_eq!(w.rt.state.zoom, 100);
 }
 
+#[cfg(unix)]
+#[test]
+fn an_agent_can_pick_a_date_style() {
+    let mut w = Window::blank();
+    let id = w.rt.state.doc().id.clone();
+    w.agent(
+        "write_cells",
+        serde_json::json!({"table": id, "start": "A1", "rows": [["2026-12-24"]]}),
+    )
+    .unwrap();
+    w.agent(
+        "format_cells",
+        serde_json::json!({"table": id, "range": "A1", "date_style": "Iso"}),
+    )
+    .unwrap();
+    assert_eq!(w.shown("A1"), "2026-12-24");
+    assert_eq!(
+        w.rt.state.sheet().style(pos("A1")).date_style,
+        crate::engine::DateStyle::Iso
+    );
+    let err = w
+        .agent(
+            "format_cells",
+            serde_json::json!({"table": id, "range": "A1", "date_style": "Nobody"}),
+        )
+        .unwrap_err();
+    assert!(!err.is_empty());
+}
+
+#[test]
+fn date_format_reveals_a_date_style_selector() {
+    let mut w = Window::blank();
+    w.keys("2026-12-24\t5\n");
+    w.click_cell("A1");
+    assert_eq!(w.rt.state.shown_format(), Format::Date);
+    assert!(w.rt.find("date-style").is_some());
+    let pick = |w: &mut Window, id: &str| {
+        w.click("date-style");
+        if rune::popup_menu_supported() {
+            w.rt.resolve_popup(Some(id)).unwrap();
+        } else {
+            w.click(&format!("menu-item-{id}"));
+        }
+        w.frames(2);
+    };
+    pick(&mut w, "date-short");
+    assert_eq!(w.shown("A1"), "24-12-26");
+    assert_eq!(
+        w.rt.state.sheet().style(pos("A1")).date_style,
+        crate::engine::DateStyle::Short
+    );
+    pick(&mut w, "date-long");
+    let serial = crate::engine::date::serial(2026, 12, 24);
+    let long = crate::engine::date::pattern(serial, "dddd, dd mmmm yyyy").unwrap();
+    assert_eq!(w.shown("A1"), long);
+    pick(&mut w, "date-iso");
+    assert_eq!(w.shown("A1"), "2026-12-24");
+    pick(&mut w, "date-month-year");
+    assert_eq!(
+        w.shown("A1"),
+        crate::engine::date::pattern(serial, "mmmm yyyy").unwrap()
+    );
+    let saved = store::Saved::of(w.rt.state.doc()).json();
+    let back = store::Saved::parse(&saved).unwrap().sheet();
+    assert_eq!(
+        back.style(pos("A1")).date_style,
+        crate::engine::DateStyle::MonthYear
+    );
+    assert_eq!(back.style(pos("A1")).format, Format::Date);
+
+    // A non-date cell has no date selector; choosing Date brings it out.
+    w.click_cell("B1");
+    assert!(w.rt.find("date-style").is_none());
+    w.click("format");
+    if rune::popup_menu_supported() {
+        w.rt.resolve_popup(Some("date")).unwrap();
+    } else {
+        w.click("menu-item-date");
+    }
+    w.frames(2);
+    assert_eq!(w.rt.state.shown_format(), Format::Date);
+    assert!(w.rt.find("date-style").is_some());
+    assert_eq!(
+        w.rt.state.sheet().style(pos("B1")).date_style,
+        crate::engine::DateStyle::Medium
+    );
+}
+
 #[test]
 fn accounting_aligns_the_currency_at_the_left_edge() {
     let mut w = Window::blank();

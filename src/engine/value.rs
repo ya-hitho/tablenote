@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::date;
 
+use crate::engine::date::DateStyle;
 use crate::money::{self, Money, NumberStyle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -457,6 +458,16 @@ fn blocks(ns: &[f64]) -> String {
 
 /// The value as its cell shows it.
 pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
+    display_with_date(v, format, decimals, DateStyle::default())
+}
+
+/// The value as its cell shows it, with a date style when the format is a date.
+pub fn display_with_date(
+    v: &Value,
+    format: Format,
+    decimals: Option<u8>,
+    date_style: DateStyle,
+) -> String {
     let n = match v {
         Value::Empty => return String::new(),
         Value::Num(n) => *n,
@@ -499,6 +510,8 @@ pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
                 }
             }
         }
-        Format::Date => date::display(n).unwrap_or_else(|| style.localize(&general(n, 10))),
+        Format::Date => {
+            date::styled(n, date_style).unwrap_or_else(|| style.localize(&general(n, 10)))
+        }
     }
 }

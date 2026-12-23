@@ -12,7 +12,7 @@ use crate::edit::tidy;
 use crate::engine::functions::FUNCTIONS;
 use crate::engine::refs::{MAX_COLS, MAX_ROWS, col_index};
 use crate::engine::{
-    Calc, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Tint, Value, col_name, parse,
+    Calc, DateStyle, Format, HAlign, Pos, Rect, Sheet, Splice, Style, Tint, Value, col_name, parse,
 };
 
 /// The most cells one read returns.
@@ -128,6 +128,7 @@ pub fn tools() -> Vec<Json> {
                 "color": tint("Text"),
                 "fill": tint("Background"),
                 "format": {"enum": ["Auto", "Number", "Currency", "Accounting", "Percent", "Date", "Text"]},
+                "date_style": {"enum": ["Short", "Medium", "Long", "Iso", "DayMonthYear", "MonthYear"], "description": "How a date is written. Implies format Date unless format is given."},
                 "decimals": {"type": ["integer", "null"], "minimum": 0, "maximum": 10},
                 "wrap": {"type": "boolean", "description": "Wrap text inside the cell. Default: unchanged."},
             }),
@@ -256,6 +257,7 @@ struct Restyle {
     #[serde(default, deserialize_with = "given")]
     fill: Option<Option<Tint>>,
     format: Option<Format>,
+    date_style: Option<DateStyle>,
     #[serde(default, deserialize_with = "given")]
     decimals: Option<Option<u8>>,
     wrap: Option<bool>,
@@ -581,6 +583,12 @@ fn format(app: &mut App, a: Restyle, tx: &mut Tx) -> Reply {
                 if let Some(format) = a.format {
                     st.format = format;
                     st.decimals = None;
+                }
+                if let Some(style) = a.date_style {
+                    st.date_style = style;
+                    if a.format.is_none() {
+                        st.format = Format::Date;
+                    }
                 }
                 st.decimals = a.decimals.unwrap_or(st.decimals);
                 st.wrap = a.wrap.unwrap_or(st.wrap);
