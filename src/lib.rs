@@ -6,6 +6,8 @@ mod actions;
 #[cfg(unix)]
 mod agent;
 mod app;
+#[cfg(unix)]
+mod connect;
 mod edit;
 mod engine;
 mod grid;
@@ -87,6 +89,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("File", "Export CSV…", "export", "cmd+shift+e"),
         MenuItem::separator().menu("File"),
         item!("File", "Add Local Directory…", "folder"),
+        item!("File", "Connect OpenCode…", "agents"),
         item!("Format", "Bold", "bold", "cmd+b"),
         item!("Format", "Italic", "italic", "cmd+i"),
         MenuItem::separator().menu("Format"),
@@ -141,6 +144,7 @@ pub fn start() {
             #[cfg(unix)]
             {
                 mcp::listen(handle.clone());
+                connect::start(handle.clone());
                 #[cfg(target_os = "macos")]
                 update::start(handle.clone());
             }

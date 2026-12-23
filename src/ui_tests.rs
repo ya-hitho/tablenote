@@ -602,6 +602,62 @@ fn only_the_selected_directory_tables_are_listed() {
     assert_eq!(w.rt.state.doc().dir, Some(empty));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_press_connects_opencode_and_another_disconnects_it() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let home = std::env::temp_dir().join(format!("tablenote-connect-{}", std::process::id()));
+    std::fs::remove_dir_all(&home).ok();
+    let config_dir = home.join(".config/opencode");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let settings = config_dir.join("opencode.json");
+    let kept = home.join("dotfiles.json");
+    std::fs::write(
+        &kept,
+        "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"mcp\": {\n    \"servers\": {\n      \"other\": {\n        \"type\": \"local\",\n        \"command\": [\n          \"/bin/true\"\n        ]\n      }\n    }\n  }\n}",
+    )
+    .unwrap();
+    std::fs::set_permissions(&kept, PermissionsExt::from_mode(0o600)).unwrap();
+    symlink(&kept, &settings).unwrap();
+
+    let mut w = Window::open();
+    let connect = crate::connect::Connect::with_dir(
+        home.clone(),
+        config_dir.clone(),
+        "/Apps/tablenote".into(),
+    );
+    w.rt.update(|app, _| app.connect = connect);
+    w.rt.update(|app, tx| {
+        app.command("agents", tx);
+    });
+    w.frames(3);
+    assert!(w.rt.find("connect-OpenCode").is_some());
+
+    w.click("connect-OpenCode");
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
+    assert_eq!(
+        saved["mcp"]["servers"]["tablenote"],
+        serde_json::json!({"type": "local", "command": ["/Apps/tablenote", "mcp"]})
+    );
+    assert_eq!(saved["mcp"]["servers"]["other"]["command"][0], "/bin/true");
+    assert_eq!(saved["$schema"], "https://opencode.ai/config.json");
+    assert!(settings.is_symlink());
+    assert!(w.rt.state.connect.agents[0].is_connected());
+    let mode = std::fs::metadata(&kept).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    w.frames(40);
+    w.click("connect-OpenCode");
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
+    assert!(saved["mcp"]["servers"].get("tablenote").is_none());
+    assert_eq!(saved["mcp"]["servers"]["other"]["type"], "local");
+    assert!(!w.rt.state.connect.agents[0].is_connected());
+    std::fs::remove_dir_all(&home).ok();
+}
+
 #[test]
 fn quitting_does_not_wait_for_remote_directories() {
     use std::time::{Duration, Instant};

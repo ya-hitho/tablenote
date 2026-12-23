@@ -25,6 +25,9 @@ const UNDO_LIMIT: usize = 200;
 pub enum Popover {
     TextColor,
     Fill,
+    /// OpenCode, which can work on the tables through its agent.
+    #[cfg(unix)]
+    Agents,
 }
 
 /// Cells on the clipboard, kept so a paste inside the app carries formulas and styles.
@@ -106,6 +109,8 @@ pub struct App {
     pub prefs: Prefs,
     #[cfg(not(target_arch = "wasm32"))]
     pub link: crate::sync::Link,
+    #[cfg(unix)]
+    pub connect: crate::connect::Connect,
     #[cfg(target_os = "macos")]
     pub updates: crate::update::Updates,
     /// When unsaved edits are due to be written, on the window's clock.
@@ -181,6 +186,8 @@ impl App {
             prefs,
             #[cfg(not(target_arch = "wasm32"))]
             link: Default::default(),
+            #[cfg(unix)]
+            connect: Default::default(),
             #[cfg(target_os = "macos")]
             updates: Default::default(),
             save_at: None,

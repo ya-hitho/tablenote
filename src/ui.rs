@@ -74,6 +74,8 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                 .on_press(|s: &mut App| s.popover = None),
         );
         root = root.child(match p {
+            #[cfg(unix)]
+            Popover::Agents => agents(app, &t, hair),
             Popover::TextColor | Popover::Fill => palette(app, &t, p),
         });
         if app.more_colors && matches!(p, Popover::TextColor | Popover::Fill) {
@@ -312,6 +314,7 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
     let footer = [
         #[cfg(target_os = "macos")]
         update_button(app, t).map(|b| b.mx(LIST_PAD)),
+        agents_button(app, t).map(|b| b.mx(LIST_PAD)),
         Some(bottom),
     ];
     #[cfg(not(unix))]
@@ -385,6 +388,24 @@ fn update_button(app: &App, t: &Theme) -> Option<El> {
         )
         .on_press(|s: &mut App| s.updates.install()),
     )
+}
+
+/// Offers to connect OpenCode when it is found on this computer.
+#[cfg(unix)]
+fn agents_button(app: &App, t: &Theme) -> Option<El> {
+    let agents = &app.connect.agents;
+    let found = !agents.is_empty();
+    let on = (agents.iter()).filter(|a| a.is_connected()).count();
+    let shown = if on > 0 {
+        "OpenCode connected".to_string()
+    } else {
+        "Connect OpenCode".to_string()
+    };
+    let ink = if on > 0 { t.accent } else { t.muted };
+    found.then(|| {
+        footer_button(t, "agents", "Connect OpenCode", &icons::SPARK, shown.clone(), ink)
+            .on_press(command("agents"))
+    })
 }
 
 /// Where the tables are kept, and the way to change it.
@@ -1252,6 +1273,95 @@ fn assist(app: &App, t: &Theme) -> Option<El> {
             .instant_changes()
             .child(col().w(340.0).padding(5.0).children(rows)),
     )
+}
+
+/// OpenCode, with a button to connect it to the tables or disconnect it.
+#[cfg(unix)]
+fn agents(app: &App, t: &Theme, hair: f32) -> El {
+    let line = |s: String, color: Color| text(s).font(font(12.0, 400.0)).color(color).wrap();
+    let mut list = col()
+        .w(320.0)
+        .padding(14.0)
+        .gap(12.0)
+        .child(
+            col()
+                .gap(3.0)
+                .child(
+                    text("Work on tables with AI")
+                        .font(font(13.0, 600.0))
+                        .color(t.text),
+                )
+                .child(line(
+                    "OpenCode can create, read, and edit your tables while you watch.".into(),
+                    t.muted,
+                )),
+        )
+        .child(el().w_full().h(hair).fill(t.edge));
+    if app.connect.agents.is_empty() {
+        list = list.child(line("Install OpenCode to connect it here.".into(), t.muted));
+    }
+    for agent in &app.connect.agents {
+        let (kind, name) = (agent.kind, agent.kind.name());
+        let on = agent.is_connected();
+        let (status, ink) = match &agent.state {
+            Err(why) => (why.clone(), t.danger),
+            Ok(true) => ("Connected".into(), t.accent),
+            Ok(false) => (kind.about().into(), t.muted),
+        };
+        let verb = if on { "Disconnect" } else { "Connect" };
+        let act = el()
+            .key(format!("connect-{name}"))
+            .role("button")
+            .label(format!("{verb} {name}"))
+            .focusable(true)
+            .h(26.0)
+            .px(11.0)
+            .center()
+            .radius(13.0)
+            .fill(if on { t.field } else { t.accent })
+            .press_scale(0.96)
+            .child(
+                text(verb)
+                    .font(font(12.0, 500.0))
+                    .color(if on { t.text } else { t.on_accent }),
+            )
+            .on_press(move |s: &mut App| s.connect.set(kind, !on));
+        list = list.child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .items_center()
+                .child(
+                    el()
+                        .size(32.0, 32.0)
+                        .center()
+                        .radius(9.0)
+                        .fill(t.field)
+                        .child(icon(&icons::SPARK, 17.0).color(t.accent)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(text(name).font(font(13.0, 500.0)).color(t.text))
+                        .child(line(status, ink)),
+                )
+                .child(act),
+        );
+    }
+    let anchor = if app.connect.agents.is_empty() {
+        "storage"
+    } else {
+        "agents"
+    };
+    panel(t)
+        .key("agents-panel")
+        .role("dialog")
+        .label("Connect OpenCode")
+        .anchored(anchor, Side::Top, Align::Start, 6.0)
+        .on_escape(|s: &mut App, _| s.popover = None)
+        .child(list)
 }
 
 /// The active cell's colour of the kind a popover changes.

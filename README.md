@@ -57,18 +57,21 @@ tablenote keeps the remote's tables in `Tables` on the remote root, creating it 
 
 tablenote speaks [MCP](https://modelcontextprotocol.io), so an agent can read, create and edit your tables while you watch. Ctrl-Z takes back an agent's edits one step at a time, and agents can't delete a table.
 
-Or add it by hand.
+Click **Connect OpenCode** in the sidebar to add tablenote to OpenCode's global config (`~/.config/opencode/opencode.json`, or `$XDG_CONFIG_HOME/opencode/opencode.json`). OpenCode reloads the server without a restart.
 
-To add tablenote to Claude Code:
+Or add it by hand:
 
 ```bash
-claude mcp add --scope user tablenote -- ~/.local/bin/tablenote mcp
+opencode mcp add --global tablenote -- ~/.local/bin/tablenote mcp
 ```
 
-To add tablenote to Codex:
+Or put this under `mcp.servers` in `opencode.json`:
 
-```bash
-codex mcp add tablenote -- ~/.local/bin/tablenote mcp
+```json
+"tablenote": {
+  "type": "local",
+  "command": ["/home/you/.local/bin/tablenote", "mcp"]
+}
 ```
 
 Then ask for something like "Make a table comparing these three quotes". tablenote opens by itself if it is closed.
