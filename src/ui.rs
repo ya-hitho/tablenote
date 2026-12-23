@@ -71,10 +71,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
                 .w_full()
                 .h_full()
                 .hover_passes_below()
-                .on_press(|s: &mut App| {
-                    s.popover = None;
-                    s.storage_hover = None;
-                }),
+                .on_press(|s: &mut App| s.close_storage()),
         );
         root = root.child(match p {
             #[cfg(not(target_arch = "wasm32"))]
@@ -83,6 +80,12 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             Popover::Agents => agents(app, &t, hair),
             Popover::TextColor | Popover::Fill => palette(app, &t, p),
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        if p == Popover::Storage
+            && let Some(flyout) = storage_remote_panel(app, &t)
+        {
+            root = root.child(flyout);
+        }
         if app.more_colors && matches!(p, Popover::TextColor | Popover::Fill) {
             root = root.child(tailwind(app, &t, p));
         }
@@ -434,12 +437,13 @@ fn storage(app: &App, t: &Theme) -> El {
         );
     }
     line.on_press(|s: &mut App| {
-        s.storage_hover = None;
-        s.popover = if s.popover == Some(Popover::Storage) {
-            None
-        } else {
-            Some(Popover::Storage)
-        };
+        let opening = s.popover != Some(Popover::Storage);
+        s.close_storage();
+        if opening {
+            let menu = s.place_menu();
+            s.storage_menu = Some(menu);
+            s.popover = Some(Popover::Storage);
+        }
     })
 }
 
@@ -1389,7 +1393,8 @@ fn agents(app: &App, t: &Theme, hair: f32) -> El {
 /// The directory list: pick a directory, or remove an added one with its hover icon.
 #[cfg(not(target_arch = "wasm32"))]
 fn storage_panel(app: &App, t: &Theme, hair: f32) -> El {
-    let menu = app.place_menu();
+    let fallback = app.storage_menu.is_none().then(|| app.place_menu());
+    let menu = app.storage_menu.as_ref().or(fallback.as_ref()).unwrap();
     let mut rows: Vec<El> = Vec::new();
     for entry in menu.entries() {
         match entry {
@@ -1414,13 +1419,8 @@ fn storage_panel(app: &App, t: &Theme, hair: f32) -> El {
                     rows.push(storage_action_row(t, item));
                 }
             }
-            PopupEntry::Submenu { title, menu, .. } => {
-                rows.push(storage_heading(t, title));
-                for sub in menu.entries() {
-                    if let PopupEntry::Item(item) = sub {
-                        rows.push(storage_action_row(t, item));
-                    }
-                }
+            PopupEntry::Submenu { title, .. } => {
+                rows.push(storage_submenu_row(t, title));
             }
             _ => {}
         }
@@ -1431,11 +1431,39 @@ fn storage_panel(app: &App, t: &Theme, hair: f32) -> El {
         .label("Directories")
         .anchored("storage", Side::Top, Align::Start, 6.0)
         .instant_changes()
-        .on_escape(|s: &mut App, _| {
-            s.popover = None;
-            s.storage_hover = None;
-        })
+        .on_escape(|s: &mut App, _| s.close_storage())
         .child(col().w(280.0).padding(4.0).children(rows))
+}
+
+/// The rclone remote list that opens to the right of Add Remote Directory on hover.
+#[cfg(not(target_arch = "wasm32"))]
+fn storage_remote_panel(app: &App, t: &Theme) -> Option<El> {
+    if !(app.storage_remote_hover || app.storage_remote_panel) {
+        return None;
+    }
+    let menu = app.storage_menu.as_ref()?;
+    let sub = menu.entries().iter().find_map(|entry| match entry {
+        PopupEntry::Submenu { title, menu, .. } if title == "Add Remote Directory" => Some(menu),
+        _ => None,
+    })?;
+    let rows: Vec<El> = sub.entries().iter().filter_map(|entry| match entry {
+        PopupEntry::Item(item) => Some(storage_action_row(t, item)),
+        _ => None,
+    }).collect();
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        panel(t)
+            .key("storage-remote-panel")
+            .role("dialog")
+            .label("Add Remote Directory")
+            .anchored("storage-add-remote", Side::Right, Align::Start, 0.0)
+            .instant_changes()
+            .on_hover_change(|s: &mut App, over, _| s.storage_remote_panel = over)
+            .on_escape(|s: &mut App, _| s.close_storage())
+            .child(col().w(220.0).padding(4.0).children(rows)),
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1448,6 +1476,37 @@ fn storage_heading(t: &Theme, label: &str) -> El {
         .font(font(11.5, 600.0))
         .color(t.muted)
         .truncate()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn storage_submenu_row(t: &Theme, title: &str) -> El {
+    row()
+        .key("storage-add-remote")
+        .role("button")
+        .label(title.to_string())
+        .focusable(true)
+        .w_full()
+        .h(30.0)
+        .px(8.0)
+        .radius(6.0)
+        .items_center()
+        .hover(t.hover)
+        .press(t.press)
+        .on_hover_change(|s: &mut App, over, _| s.storage_remote_hover = over)
+        .on_press(|s: &mut App| s.storage_remote_hover = true)
+        .child(
+            text(title.to_string())
+                .font(font(13.0, 400.0))
+                .color(t.text)
+                .truncate()
+                .grow(1.0),
+        )
+        .child(
+            text("›")
+                .font(font(15.0, 400.0))
+                .color(t.muted)
+                .shrink_by(0.0),
+        )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1473,8 +1532,7 @@ fn storage_action_row(t: &Theme, item: &PopupItem) -> El {
                 .grow(1.0),
         )
         .on_press(move |s: &mut App, tx: &mut Tx| {
-            s.popover = None;
-            s.storage_hover = None;
+            s.close_storage();
             s.pick_place(&id, tx);
         })
 }
@@ -1495,14 +1553,13 @@ fn storage_dir_row(app: &App, t: &Theme, item: &PopupItem, index: Option<usize>)
         .radius(6.0)
         .items_center();
     if index.is_some() {
-        line = line
-            .on_hover_change(move |s: &mut App, over, _| {
-                if over {
-                    s.storage_hover = Some(hover_on.clone());
-                } else if s.storage_hover.as_deref() == Some(hover_off.as_str()) {
-                    s.storage_hover = None;
-                }
-            });
+        line = line.on_hover_change(move |s: &mut App, over, _| {
+            if over {
+                s.storage_hover = Some(hover_on.clone());
+            } else if s.storage_hover.as_deref() == Some(hover_off.as_str()) {
+                s.storage_hover = None;
+            }
+        });
         if hovered {
             line = line.fill(t.hover);
         }
@@ -1522,8 +1579,7 @@ fn storage_dir_row(app: &App, t: &Theme, item: &PopupItem, index: Option<usize>)
         .items_center()
         .press(t.press)
         .on_press(move |s: &mut App, tx: &mut Tx| {
-            s.popover = None;
-            s.storage_hover = None;
+            s.close_storage();
             s.pick_place(&pick_id, tx);
         });
     if checked {
@@ -1555,8 +1611,7 @@ fn storage_dir_row(app: &App, t: &Theme, item: &PopupItem, index: Option<usize>)
                     .shrink_by(0.0)
                     .child(icon(&icons::CLOSE, 13.0).color(t.muted))
                     .on_press(move |s: &mut App, tx: &mut Tx| {
-                        s.popover = None;
-                        s.storage_hover = None;
+                        s.close_storage();
                         s.remove_directory_at(index, tx);
                     }),
             );

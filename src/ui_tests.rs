@@ -757,6 +757,50 @@ fn hovered_directory_rows_in_the_list_offer_a_remove_button() {
 }
 
 #[test]
+fn hovering_add_remote_directory_opens_the_remote_list_to_the_right() {
+    let mut w = Window::open();
+    w.click("storage");
+    if w.rt.find("storage-add-remote").is_none() {
+        return;
+    }
+    let (x, y) = w.rt.find("storage-add-remote").unwrap();
+    w.rt.pointer_move(x, y);
+    w.frames(2);
+    assert!(w.rt.find("storage-remote-panel").is_some());
+    let trigger = w.rt.presented("storage-add-remote").unwrap().0;
+    let flyout = w.rt.presented("storage-remote-panel").unwrap().0;
+    assert!(
+        flyout[0] >= trigger[0] + trigger[2] - 1.0,
+        "remote list {flyout:?} should be right of {trigger:?}"
+    );
+    let key = w
+        .rt
+        .elements()
+        .into_iter()
+        .filter_map(|e| e.key)
+        .find(|k| k.starts_with("rclone:"))
+        .unwrap();
+    let (x, y) = w.rt.find(&key).unwrap();
+    w.rt.pointer_move(x, y);
+    w.frames(2);
+    assert!(w.rt.find("storage-remote-panel").is_some());
+
+    // Moving away closes the remote list but keeps the directory list open.
+    w.rt.pointer_move(900.0, 500.0);
+    w.frames(2);
+    assert!(w.rt.find("storage-remote-panel").is_none());
+    assert!(w.rt.find("storage-panel").is_some());
+
+    let (x, y) = w.rt.find("storage-add-remote").unwrap();
+    w.rt.pointer_move(x, y);
+    w.frames(2);
+    assert!(w.rt.find("storage-remote-panel").is_some());
+    w.click(&key);
+    assert!(w.rt.state.popover.is_none());
+    assert!(w.rt.find("storage-panel").is_none());
+}
+
+#[test]
 fn recently_deleted_follows_the_selected_directory() {
     let mut w = Window::open();
     let trash_count = |w: &Window| -> Option<String> {

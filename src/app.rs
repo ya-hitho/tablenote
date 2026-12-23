@@ -80,6 +80,11 @@ pub struct App {
     pub popover: Option<Popover>,
     /// The directory row the pointer is over in the storage list.
     pub storage_hover: Option<String>,
+    /// Whether the pointer is over Add Remote Directory or its flyout list.
+    pub storage_remote_hover: bool,
+    pub storage_remote_panel: bool,
+    /// The directory list while it is open, so hovering does not rescan remotes.
+    pub storage_menu: Option<rune::PopupMenu>,
     /// Whether the colour popover also shows Tailwind's colours.
     pub more_colors: bool,
     /// The one of those under the pointer.
@@ -172,6 +177,9 @@ impl App {
             sidebar: true,
             popover: None,
             storage_hover: None,
+            storage_remote_hover: false,
+            storage_remote_panel: false,
+            storage_menu: None,
             more_colors: false,
             over_color: None,
             menu: None,
@@ -410,6 +418,15 @@ impl App {
         self.commit(tx);
         self.rename(tx);
         self.save();
+    }
+
+    /// Closes a floating panel, including the directory list and its flyout.
+    pub fn close_storage(&mut self) {
+        self.popover = None;
+        self.storage_hover = None;
+        self.storage_remote_hover = false;
+        self.storage_remote_panel = false;
+        self.storage_menu = None;
     }
 
     pub fn select_doc(&mut self, id: &str, tx: &mut Tx) {
