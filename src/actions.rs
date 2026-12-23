@@ -10,6 +10,7 @@ use crate::engine::{
 use crate::grid;
 use crate::money::Money;
 use crate::store::Selection;
+use crate::theme::ThemeMode;
 
 impl App {
     pub fn select(&mut self, active: Pos, far: Pos) {
@@ -139,6 +140,15 @@ impl App {
                     _ => 100 - self.zoom as i32,
                 };
                 self.zoom_by(delta, tx);
+                return true;
+            }
+            "theme-system" | "theme-light" | "theme-dark" => {
+                let theme = match id {
+                    "theme-light" => ThemeMode::Light,
+                    "theme-dark" => ThemeMode::Dark,
+                    _ => ThemeMode::System,
+                };
+                self.set_theme(theme, tx);
                 return true;
             }
             "deleted" => {
@@ -636,6 +646,16 @@ pub fn format_menu(app: &App) -> PopupMenu {
         .item(item("percent", "Percent", Format::Percent))
         .item(item("date", "Date", Format::Date))
         .item(item("text", "Plain Text", Format::Text))
+}
+
+pub fn theme_menu(app: &App) -> PopupMenu {
+    let item = |id: &str, title: &str, mode: ThemeMode| {
+        PopupItem::new(id, title).checked(app.theme == mode)
+    };
+    PopupMenu::new()
+        .item(item("theme-system", "System", ThemeMode::System))
+        .item(item("theme-light", "Light", ThemeMode::Light))
+        .item(item("theme-dark", "Dark", ThemeMode::Dark))
 }
 
 pub fn zoom_menu() -> PopupMenu {

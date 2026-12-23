@@ -530,30 +530,6 @@ enum Series {
     },
 }
 
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-const WEEKDAYS: [&str; 7] = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-];
-
 impl Series {
     fn detect(cells: &[Cell]) -> Option<Self> {
         if cells
@@ -595,25 +571,28 @@ impl Series {
             [a, b, ..] if ns.windows(2).all(|w| w[1] - w[0] == b - a) => Some(b - a),
             _ => None,
         };
-        for list in [&MONTHS[..], &WEEKDAYS[..]] {
-            for short in [false, true] {
-                let find = |c: &Cell| {
-                    let i = list.iter().position(|n| {
-                        c.input
-                            .eq_ignore_ascii_case(if short { &n[..3] } else { n })
-                    })?;
-                    Some(i as i64)
-                };
-                if let Some(ns) = cells.iter().map(find).collect::<Option<Vec<_>>>()
-                    && let Some(step) = step_of(&ns)
-                {
-                    return Some(Self::Names {
-                        list,
-                        short,
-                        start: ns[0],
-                        step,
-                    });
-                }
+        for (list, short) in [
+            (date::month_names(false), false),
+            (date::month_names(true), true),
+            (date::weekday_names(false), false),
+            (date::weekday_names(true), true),
+        ] {
+            let find = |c: &Cell| {
+                let i = list.iter().position(|n| {
+                    c.input
+                        .eq_ignore_ascii_case(if short { &n[..3] } else { n })
+                })?;
+                Some(i as i64)
+            };
+            if let Some(ns) = cells.iter().map(find).collect::<Option<Vec<_>>>()
+                && let Some(step) = step_of(&ns)
+            {
+                return Some(Self::Names {
+                    list,
+                    short,
+                    start: ns[0],
+                    step,
+                });
             }
         }
         let split = |c: &Cell| {

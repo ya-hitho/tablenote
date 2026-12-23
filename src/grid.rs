@@ -835,7 +835,7 @@ fn squeeze(
 ) -> String {
     if format == Format::Auto && decimals.is_none() {
         for digits in (1..10).rev() {
-            let s = value::general(n, digits);
+            let s = value::general_local(n, digits);
             let whole = s
                 .trim_start_matches('-')
                 .split('.')

@@ -1,11 +1,94 @@
-//! Currency symbols and number layout from the system locale.
+//! Locale data for currency, numbers and dates, read from the POSIX category variables.
 //!
-//! The locale comes from `LC_ALL`, then `LC_MONETARY`, then `LANG`. Locales without a known
-//! currency fall back to Rupiah, the currency this port was made for.
+//! Each category comes from `LC_ALL`, then its own variable (`LC_MONETARY`, `LC_NUMERIC`,
+//! `LC_TIME`), then `LANG`. Locales without a known currency fall back to Rupiah.
 
 use std::sync::OnceLock;
 
 use crate::engine::value::round_half_up;
+
+fn env_locale(category: &str) -> Option<String> {
+    ["LC_ALL", category, "LANG"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|value| value.to_string_lossy().into_owned())
+        .find(|value| !value.is_empty())
+}
+
+/// The locale tag for one POSIX category, such as `LC_NUMERIC` or `LC_TIME`.
+pub fn locale_for(category: &str) -> String {
+    env_locale(category).unwrap_or_else(|| "id_ID.UTF-8".into())
+}
+
+/// Grouping and decimal marks for ordinary numbers in a locale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NumberStyle {
+    pub group: char,
+    pub decimal: char,
+}
+
+impl NumberStyle {
+    pub const INVARIANT: Self = Self {
+        group: ',',
+        decimal: '.',
+    };
+
+    pub fn for_locale(locale: &str) -> Self {
+        let normalized = locale.trim().to_ascii_lowercase();
+        let stem = normalized.split(['.', '@']).next().unwrap_or("");
+        if matches!(stem, "c" | "posix") {
+            return Self::INVARIANT;
+        }
+        let money = Money::for_locale(locale);
+        Self {
+            group: money.group,
+            decimal: money.decimal,
+        }
+    }
+
+    /// The running process's numeric locale.
+    pub fn system() -> Self {
+        static SYSTEM: OnceLock<NumberStyle> = OnceLock::new();
+        *SYSTEM.get_or_init(|| Self::for_locale(&locale_for("LC_NUMERIC")))
+    }
+
+    /// `n` with `places` decimals, grouped and separated as this locale writes numbers.
+    pub fn grouped(&self, n: f64, places: usize) -> String {
+        let rounded = round_half_up(n, places as i32);
+        let s = format!("{:.*}", places, rounded.abs());
+        let (whole, frac) = s.split_once('.').unwrap_or((&s, ""));
+        let mut digits = String::with_capacity(s.len() + whole.len() / 3 + 1);
+        for (i, c) in whole.chars().enumerate() {
+            if i > 0 && (whole.len() - i).is_multiple_of(3) {
+                digits.push(self.group);
+            }
+            digits.push(c);
+        }
+        if !frac.is_empty() {
+            digits.push(self.decimal);
+            digits.push_str(frac);
+        }
+        if rounded < 0.0 && digits.bytes().any(|b| matches!(b, b'1'..=b'9')) {
+            format!("-{digits}")
+        } else {
+            digits
+        }
+    }
+
+    /// Rewrites the decimal point of a plain number such as `general` makes.
+    pub fn localize(&self, plain: &str) -> String {
+        if self.decimal == '.' {
+            plain.to_string()
+        } else {
+            plain.replace('.', &self.decimal.to_string())
+        }
+    }
+}
+
+/// The grouping and decimal marks of the system's numeric locale.
+pub fn number_style() -> NumberStyle {
+    NumberStyle::system()
+}
 
 /// How money is written in a locale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,14 +318,7 @@ impl Money {
     /// The currency for the running process's locale.
     pub fn system() -> Self {
         static SYSTEM: OnceLock<Money> = OnceLock::new();
-        *SYSTEM.get_or_init(|| {
-            let locale = ["LC_ALL", "LC_MONETARY", "LANG"]
-                .into_iter()
-                .filter_map(|key| std::env::var_os(key))
-                .map(|value| value.to_string_lossy().into_owned())
-                .find(|value| !value.is_empty());
-            locale.map_or(Self::IDR, |locale| Self::for_locale(&locale))
-        })
+        *SYSTEM.get_or_init(|| Self::for_locale(&locale_for("LC_MONETARY")))
     }
 
     /// Formats `n` with this locale's symbol, grouping and decimal mark.
@@ -326,6 +402,27 @@ mod tests {
         assert_eq!(Money::EUR.format(1234.5, 2), "1.234,50 €");
         assert_eq!(Money::GBP.format(-100.0, 2), "-£100.00");
         assert_eq!(Money::IDR.format(-0.001, 2), "Rp0,00");
+    }
+
+    #[test]
+    fn number_styles_follow_the_locale() {
+        assert_eq!(
+            NumberStyle::for_locale("id_ID.UTF-8"),
+            NumberStyle {
+                group: '.',
+                decimal: ','
+            }
+        );
+        assert_eq!(NumberStyle::for_locale("en_US.UTF-8"), NumberStyle::INVARIANT);
+        assert_eq!(NumberStyle::for_locale("C.UTF-8"), NumberStyle::INVARIANT);
+        assert_eq!(
+            NumberStyle::for_locale("id_ID").grouped(1234.5, 2),
+            "1.234,50"
+        );
+        assert_eq!(
+            NumberStyle::for_locale("en_US").grouped(-1234.5, 1),
+            "-1,234.5"
+        );
     }
 
     #[test]

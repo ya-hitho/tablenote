@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::date;
 
-use crate::money::Money;
+use crate::money::{self, Money, NumberStyle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -113,7 +113,7 @@ impl Value {
     pub fn as_text(&self) -> Result<Rc<str>, ErrorKind> {
         match self {
             Self::Empty => Ok("".into()),
-            Self::Num(n) => Ok(general(*n, 15).into()),
+            Self::Num(n) => Ok(general_local(*n, 15).into()),
             Self::Bool(b) => Ok(if *b { "TRUE" } else { "FALSE" }.into()),
             Self::Text(s) => Ok(s.clone()),
             Self::Spark(ns) => Ok(blocks(ns).into()),
@@ -197,12 +197,16 @@ pub fn parse_literal(input: &str) -> (Value, Format) {
         Some(d) => (true, d.trim_end()),
         _ => (false, rest),
     };
-    if let Some(n) = parse_number(digits) {
+    let style = NumberStyle::system();
+    let number = parse_local_number(digits, style.group, style.decimal)
+        .map(|n| (n, digits.contains(style.group)))
+        .or_else(|| parse_number(digits).map(|n| (n, digits.contains(','))));
+    if let Some((n, grouped)) = number {
         let n = if neg { -n } else { n };
         let n = if percent { n / 100.0 } else { n };
         let format = if percent {
             Format::Percent
-        } else if digits.contains(',') {
+        } else if grouped {
             Format::Number
         } else {
             Format::Auto
@@ -386,6 +390,11 @@ pub fn general(n: f64, digits: usize) -> String {
     if s == "-0" { "0".into() } else { s.into() }
 }
 
+/// `general` with the decimal mark the system's numeric locale uses.
+pub fn general_local(n: f64, digits: usize) -> String {
+    NumberStyle::system().localize(&general(n, digits))
+}
+
 /// `n` with exactly `places` decimals and thousands separators. Halves round away from zero, as
 /// spreadsheets do.
 pub fn grouped(n: f64, places: usize) -> String {
@@ -457,23 +466,24 @@ pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
         Value::Spark(ns) => return blocks(ns),
     };
     let places = |default: usize| decimals.map_or(default, usize::from);
+    let style = money::number_style();
     match format {
         Format::Auto | Format::Text => match decimals {
             Some(d) => {
-                let s = grouped(n, usize::from(d));
-                s.replace(',', "")
+                let s = style.grouped(n, usize::from(d));
+                s.replace(style.group, "")
             }
-            None => general(n, 10),
+            None => style.localize(&general(n, 10)),
         },
         // Typed `1,234.5` keeps its own decimals until the user picks a number of places.
         Format::Number => match decimals {
-            Some(d) => grouped(n, usize::from(d)),
+            Some(d) => style.grouped(n, usize::from(d)),
             None => {
                 let g = general(n, 12);
                 if g.contains('E') {
-                    g
+                    style.localize(&g)
                 } else {
-                    grouped(n, g.split_once('.').map_or(0, |(_, f)| f.len().min(6)))
+                    style.grouped(n, g.split_once('.').map_or(0, |(_, f)| f.len().min(6)))
                 }
             }
         },
@@ -482,13 +492,13 @@ pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
         Format::Percent => {
             let p = n * 100.0;
             match decimals {
-                Some(d) => format!("{}%", grouped(p, usize::from(d))),
+                Some(d) => format!("{}%", style.grouped(p, usize::from(d))),
                 None => {
                     let r = round_half_up(p, 2);
-                    format!("{}%", general(r, 12))
+                    format!("{}%", style.localize(&general(r, 12)))
                 }
             }
         }
-        Format::Date => date::display(n).unwrap_or_else(|| general(n, 10)),
+        Format::Date => date::display(n).unwrap_or_else(|| style.localize(&general(n, 10))),
     }
 }

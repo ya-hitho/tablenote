@@ -37,6 +37,26 @@ fn money(n: f64) -> String {
     crate::money::Money::system().format(n, 2)
 }
 
+/// A plain number written with a dot, made local for this machine's numeric locale.
+fn local(want: &str) -> String {
+    crate::money::NumberStyle::system().localize(want)
+}
+
+fn local_separators(want: &str) -> String {
+    let style = crate::money::NumberStyle::system();
+    want.chars()
+        .map(|c| match c {
+            ',' => style.group,
+            '.' => style.decimal,
+            c => c,
+        })
+        .collect()
+}
+
+fn date_at(y: i64, m: i64, d: i64) -> String {
+    date::display(date::serial(y, m, d)).unwrap_or_default()
+}
+
 /// What a formula shows on its own, or beside a small table of data.
 fn show(formula: &str) -> String {
     let s = sheet(&[
@@ -62,10 +82,29 @@ fn show(formula: &str) -> String {
 fn check(cases: &[(&str, &str)]) {
     let wrong: Vec<_> = cases
         .iter()
-        .map(|(f, want)| (*f, *want, show(f)))
+        .map(|(f, want)| {
+            let want = expected(want);
+            let got = show(f);
+            (*f, want, got)
+        })
         .filter(|(_, want, got)| want != got)
         .collect();
     assert!(wrong.is_empty(), "(formula, expected, got): {wrong:#?}");
+}
+
+/// Plain decimal expectations are written with a dot; compare them with the locale mark.
+fn expected(want: &str) -> String {
+    let plain = want.strip_prefix('-').unwrap_or(want);
+    let plain = plain.strip_suffix('%').unwrap_or(plain);
+    let digits = plain
+        .split_once('.')
+        .is_some_and(|(a, b)| {
+            !a.is_empty()
+                && !b.is_empty()
+                && a.bytes().all(|c| c.is_ascii_digit())
+                && b.bytes().all(|c| c.is_ascii_digit())
+        });
+    if digits { local(want) } else { want.to_string() }
 }
 
 #[test]
@@ -138,6 +177,7 @@ fn errors_name_what_went_wrong() {
 
 #[test]
 fn functions_match_known_results() {
+    let text_money = local_separators("$1,234.50");
     check(&[
         ("=SUM(B2:B5)", "20"),
         ("=SUM(B:B)", "20"),
@@ -201,12 +241,14 @@ fn functions_match_known_results() {
         ("=SUBSTITUTE(\"a-b-c\",\"-\",\"+\")", "a+b+c"),
         ("=FIND(\"P\",\"apPle\")", "3"),
         ("=SEARCH(\"P\",\"apPle\",3)", "3"),
-        ("=TEXT(1234.5,\"$#,##0.00\")", "$1,234.50"),
+        ("=TEXT(1234.5,\"$#,##0.00\")", text_money.as_str()),
         ("=TEXT(0.256,\"0.0%\")", "25.6%"),
         ("=TEXT(7,\"000\")", "007"),
         (
             "=TEXT(DATE(2026,3,9),\"dddd, mmmm d, yyyy\")",
-            "Monday, March 9, 2026",
+            date::pattern(date::serial(2026, 3, 9), "dddd, mmmm d, yyyy")
+                .unwrap()
+                .as_str(),
         ),
         ("=REPT(\"ab\",3)", "ababab"),
         ("=REPT(\"ab\",99999999)", "#VALUE!"),
@@ -222,14 +264,14 @@ fn dates_are_serial_numbers() {
     );
     assert_eq!(date::serial(2024, 2, 29), 45351.0);
     check(&[
-        ("=TODAY()", "Dec 21, 2026"),
-        ("=NOW()", "Dec 21, 2026 12:00 PM"),
-        ("=DATE(2024,2,29)", "Feb 29, 2024"),
-        ("=DATE(2025,14,1)", "Feb 1, 2026"),
-        ("=EDATE(DATE(2024,1,31),1)", "Feb 29, 2024"),
-        ("=EOMONTH(DATE(2023,1,15),1)", "Feb 28, 2023"),
+        ("=TODAY()", date_at(2026, 12, 21).as_str()),
+        ("=NOW()", date::display(now()).unwrap().as_str()),
+        ("=DATE(2024,2,29)", date_at(2024, 2, 29).as_str()),
+        ("=DATE(2025,14,1)", date_at(2026, 2, 1).as_str()),
+        ("=EDATE(DATE(2024,1,31),1)", date_at(2024, 2, 29).as_str()),
+        ("=EOMONTH(DATE(2023,1,15),1)", date_at(2023, 2, 28).as_str()),
         ("=DATE(2026,12,25)-TODAY()", "4"),
-        ("=TODAY()+4", "Dec 25, 2026"),
+        ("=TODAY()+4", date_at(2026, 12, 25).as_str()),
         ("=WEEKDAY(TODAY())", "2"),
         ("=WEEKDAY(TODAY(),2)", "1"),
         ("=NETWORKDAYS(DATE(2026,12,21),DATE(2027,1,3))", "10"),
@@ -268,21 +310,30 @@ fn every_listed_function_is_implemented() {
 #[test]
 fn typed_text_becomes_the_value_it_looks_like() {
     let m = money;
+    let style = crate::money::NumberStyle::system();
+    let slash = if date::day_first() {
+        date::serial(2026, 9, 3)
+    } else {
+        date::serial(2026, 3, 9)
+    };
     for (input, want) in [
         ("$1,200", m(1200.0)),
         ("-$5.5", m(-5.5)),
         ("Rp2.400", m(2400.0)),
         ("Rp1.200,50", m(1200.5)),
         ("-Rp5,5", m(-5.5)),
-        ("12.5%", "12.5%".into()),
-        ("1,234.5", "1,234.5".into()),
+        ("12.5%", local("12.5%")),
+        ("1,234.5", style.grouped(1234.5, 1)),
         ("007", "7".into()),
         ("'007", "007".into()),
         ("1e3", "1000".into()),
         ("true", "TRUE".into()),
-        ("2026-03-09", "Mar 9, 2026".into()),
-        ("3/9/26", "Mar 9, 2026".into()),
-        ("9 March 2026", "Mar 9, 2026".into()),
+        ("2026-03-09", date::display(date::serial(2026, 3, 9)).unwrap()),
+        ("3/9/26", date::display(slash).unwrap()),
+        (
+            "9 March 2026",
+            date::display(date::serial(2026, 3, 9)).unwrap(),
+        ),
         ("2026-02-30", "2026-02-30".into()),
         ("1,2", "1,2".into()),
         ("inf", "inf".into()),
@@ -295,6 +346,12 @@ fn typed_text_becomes_the_value_it_looks_like() {
             "typing {input:?}"
         );
     }
+    let grouped_input = format!("1{}234{}5", style.group, style.decimal);
+    assert_eq!(
+        shown(&sheet(&[("A1", &grouped_input)]), "A1"),
+        style.grouped(1234.5, 1),
+        "typing a number in the system locale's own format"
+    );
     let mut s = sheet(&[]);
     s.restyle(rect("A1"), |st| st.format = Format::Percent);
     s.enter(pos("A1"), "5");
@@ -329,12 +386,45 @@ fn results_take_the_format_of_what_they_total() {
     assert_eq!(shown(&s, "A4"), money(4.0), "through another formula");
     assert_eq!(
         shown(&s, "A5"),
-        "0.3333333333",
+        local("0.3333333333"),
         "dollars over dollars is a ratio"
     );
     assert_eq!(shown(&s, "A6"), "2");
-    assert_eq!(shown(&s, "B2"), "Jan 1, 2027");
+    assert_eq!(shown(&s, "B2"), date_at(2027, 1, 1));
     assert_eq!(shown(&s, "B3"), "7");
+}
+
+#[test]
+fn numbers_and_dates_follow_the_system_locale() {
+    let style = crate::money::NumberStyle::system();
+    assert_eq!(
+        value::display(&Value::Num(1234.5), Format::Auto, None),
+        style.localize("1234.5")
+    );
+    assert_eq!(
+        value::display(&Value::Num(1234.5), Format::Number, Some(2)),
+        style.grouped(1234.5, 2)
+    );
+    assert_eq!(
+        value::display(&Value::Num(0.125), Format::Percent, None),
+        format!("{}%", style.localize("12.5"))
+    );
+    let slash = date::parse("3/9/26").unwrap();
+    let expected = if date::day_first() {
+        date::serial(2026, 9, 3)
+    } else {
+        date::serial(2026, 3, 9)
+    };
+    assert_eq!(slash, expected);
+    assert_eq!(date::parse("21 Des 2026"), Some(date::serial(2026, 12, 21)));
+    let shown = date::display(date::serial(2026, 12, 21)).unwrap();
+    let short = date::month_names(true)[11];
+    assert!(shown.contains(short), "{shown:?} missing {short:?}");
+    if date::day_first() {
+        assert!(shown.starts_with("21 "), "{shown:?}");
+    } else {
+        assert!(shown.starts_with(short), "{shown:?}");
+    }
 }
 
 #[test]
@@ -530,10 +620,14 @@ fn filling_continues_sequences() {
         filled(&[("A1", "Week 9")], "A1", "A1:C1"),
         "Week 9 Week 10 Week 11"
     );
-    assert_eq!(filled(&[("A1", "Nov")], "A1", "A1:C1"), "Nov Dec Jan");
+    let months = date::month_names(true);
+    assert_eq!(
+        filled(&[("A1", "Nov")], "A1", "A1:C1"),
+        format!("{} {} {}", &months[10][..3], &months[11][..3], &months[0][..3])
+    );
     assert_eq!(
         filled(&[("A1", "2026-12-31")], "A1", "A1:A2"),
-        "Dec 31, 2026 Jan 1, 2027"
+        format!("{} {}", date_at(2026, 12, 31), date_at(2027, 1, 1))
     );
     assert_eq!(
         filled(&[("A1", "x"), ("A2", "y")], "A1:A2", "A1:A5"),

@@ -2,8 +2,10 @@
 
 tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](https://github.com/taylorotwell/tables) for macOS. It is like Apple Notes for Excel.
 
-- Currency symbols and separators follow the system locale, with `Rp` for Indonesian locales and as the fallback.
+- Currency symbols, number separators and date names follow the system locale (`LC_MONETARY`, `LC_NUMERIC` and `LC_TIME`), with `Rp` for Indonesian locales and as the fallback.
 - Currency, accounting, percent and date formats, text styles, and cell colors. Accounting keeps the currency at the left edge and the amount right-aligned with negatives in parentheses.
+- System, light and dark themes, chosen from the toolbar or the View menu and remembered across launches.
+- The window title follows the name of the open table.
 - Over 100 of the functions you already know, from `SUM` and `IF` to `XLOOKUP`.
 - Column widths and row heights resize by dragging their header edge, including every selected column or row at once. Double-click a column edge to fit its contents or a row edge to reset its height.
 - View zoom from 50% to 200% in 5% steps with `Ctrl+=`, `Ctrl+-` and `Ctrl+0`. Zoom scales cells only; the column and row headers keep their size.

@@ -7,6 +7,7 @@ use crate::app::App;
 use crate::engine::{Format, Pos};
 use crate::money::Money;
 use crate::store::{self, Doc};
+use crate::theme::ThemeMode;
 
 fn money(n: f64) -> String {
     crate::money::Money::system().format(n, 2)
@@ -268,7 +269,8 @@ fn dragging_the_fill_handle_continues_a_series() {
 #[test]
 fn the_fill_handle_on_a_kept_header_row_drags_from_below_the_header() {
     let mut w = Window::blank();
-    w.keys("Monday\n");
+    let days = crate::engine::date::weekday_names(false);
+    w.keys(&format!("{}\n", days[0]));
     w.rt.update(|app, tx| {
         app.command("header", tx);
     });
@@ -279,7 +281,7 @@ fn the_fill_handle_on_a_kept_header_row_drags_from_below_the_header() {
     w.drag((x, y + 4.0), w.at("A3"));
     assert_eq!(
         (w.shown("A2"), w.shown("A3")),
-        ("Tuesday".into(), "Wednesday".into())
+        (days[1].to_string(), days[2].to_string())
     );
 }
 
@@ -585,6 +587,53 @@ fn fewer_decimals_reaches_whole_numbers() {
     }
     w.frames(1);
     assert_eq!(w.shown("A1"), m.accounting_text(300.0, 3));
+}
+
+#[test]
+fn the_theme_can_be_chosen_and_is_saved() {
+    let mut w = Window::blank();
+    assert_eq!(w.rt.state.theme, ThemeMode::System);
+    w.click("theme");
+    if rune::popup_menu_supported() {
+        w.rt.resolve_popup(Some("theme-light")).unwrap();
+    } else {
+        w.click("menu-item-theme-light");
+    }
+    w.frames(2);
+    assert_eq!(w.rt.state.theme, ThemeMode::Light);
+    assert_eq!(
+        w.rt.state.prefs.get::<String>("theme").as_deref(),
+        Some("light")
+    );
+    w.rt.update(|app, tx| {
+        app.command("theme-dark", tx);
+    });
+    assert_eq!(w.rt.state.theme, ThemeMode::Dark);
+    w.rt.update(|app, tx| {
+        app.command("theme-system", tx);
+    });
+    assert_eq!(w.rt.state.theme, ThemeMode::System);
+    assert_eq!(
+        w.rt.state.prefs.get::<String>("theme").as_deref(),
+        Some("system")
+    );
+    let mut saved = Prefs::memory();
+    saved.set("theme", &"dark".to_string()).unwrap();
+    assert_eq!(App::with(saved).theme, ThemeMode::Dark);
+}
+
+#[test]
+fn the_window_title_follows_the_open_table() {
+    let mut w = Window::open();
+    w.frames(3);
+    assert_eq!(w.rt.state.window_title, "Monthly Budget - tablenote");
+    w.click("title");
+    w.keys("Trip\n");
+    w.frames(3);
+    assert_eq!(w.rt.state.window_title, "Trip - tablenote");
+    w.click("table-trip");
+    w.frames(3);
+    assert_eq!(w.rt.state.window_title, "Lisbon in April - tablenote");
 }
 
 #[test]

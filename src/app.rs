@@ -13,6 +13,7 @@ use crate::grid::{self, Band};
 use crate::samples;
 use crate::store::{self, Deleted, Doc, Selection};
 use crate::swipe::Swipe;
+use crate::theme::ThemeMode;
 
 pub const APP_ID: &str = "tablenote";
 /// Seconds of quiet after an edit before it's written.
@@ -95,6 +96,10 @@ pub struct App {
     pub band: Band,
     /// View zoom as a percentage, from 50 to 200 in steps of 5.
     pub zoom: u32,
+    /// The chosen colour theme, saved across launches.
+    pub theme: ThemeMode,
+    /// The window title last sent to the shell.
+    pub(crate) window_title: String,
     pub prefs: Prefs,
     #[cfg(not(target_arch = "wasm32"))]
     pub link: crate::sync::Link,
@@ -139,6 +144,10 @@ impl App {
         }
         docs.sort_by_key(|d| std::cmp::Reverse(d.modified));
         let zoom = prefs.get::<u32>("zoom").unwrap_or(100).clamp(50, 200);
+        let theme = prefs
+            .get::<String>("theme")
+            .and_then(|s| ThemeMode::parse(&s))
+            .unwrap_or_default();
         let mut app = Self {
             docs,
             open: 0,
@@ -164,6 +173,8 @@ impl App {
             viewport: [0.0, 0.0, 900.0, 700.0],
             band: Band::default(),
             zoom,
+            theme,
+            window_title: String::new(),
             prefs,
             #[cfg(not(target_arch = "wasm32"))]
             link: Default::default(),
@@ -205,6 +216,33 @@ impl App {
 
     pub fn zoom_by(&mut self, delta: i32, tx: &mut Tx) {
         self.set_zoom(self.zoom as i32 + delta, tx);
+    }
+
+    pub fn set_theme(&mut self, theme: ThemeMode, tx: &mut Tx) {
+        if theme == self.theme {
+            return;
+        }
+        self.theme = theme;
+        self.prefs.set("theme", &theme.name().to_string()).ok();
+        tx.instant();
+    }
+
+    /// What the window title shows for the open table.
+    pub fn window_title(&self) -> String {
+        let title = self.doc().title.trim();
+        if title.is_empty() {
+            "tablenote".into()
+        } else {
+            format!("{title} - tablenote")
+        }
+    }
+
+    fn sync_window_title(&mut self, tx: &mut Tx) {
+        let title = self.window_title();
+        if title != self.window_title {
+            tx.set_title(title.clone());
+            self.window_title = title;
+        }
     }
 
     pub fn doc_mut(&mut self) -> &mut Doc {
@@ -309,6 +347,7 @@ impl App {
 
     /// Writes unsaved edits once they are due. Runs every frame.
     pub fn poll(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        self.sync_window_title(tx);
         match self.save_at {
             Some(due) if clock >= due => self.save(),
             Some(due) => tx.wake_at(due),

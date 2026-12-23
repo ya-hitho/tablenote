@@ -4,6 +4,42 @@ use rune::{Color, TextStyle};
 
 use crate::engine::Tint;
 
+/// How the window's colours follow the system or a chosen theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeMode {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "system" => Some(Self::System),
+            "light" | "white" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub fn is_dark(self, system_dark: bool) -> bool {
+        match self {
+            Self::System => system_dark,
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+}
+
 /// How many times faster than Rune's defaults everything in the window moves and fades.
 pub const PACE: f32 = 2.5;
 
@@ -220,6 +256,9 @@ pub mod icons {
         LEFT r#"<path d="M3.5 5h13M3.5 10h8M3.5 15h11"/>"#;
         CENTER r#"<path d="M3.5 5h13M6 10h8M4.5 15h11"/>"#;
         RIGHT r#"<path d="M3.5 5h13M8.5 10h8M5.5 15h11"/>"#;
+        CONTRAST r#"<circle cx="10" cy="10" r="7"/><path d="M10 3v14"/><path d="M10 3a7 7 0 0 1 0 14z" fill="currentColor" stroke="none"/>"#;
+        SUN r#"<circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.35 4.35l1.4 1.4M14.25 14.25l1.4 1.4M15.65 4.35l-1.4 1.4M5.75 14.25l-1.4 1.4"/>"#;
+        MOON r#"<path d="M16.2 12.4A6.5 6.5 0 0 1 7.6 3.8a7 7 0 1 0 8.6 8.6z"/>"#;
         DECIMAL_MORE r#"<circle cx="3.5" cy="14.5" r="1"/><rect x="6" y="5" width="7" height="11" rx="3.5"/><path d="M15 10h3M16.5 8.5v3"/>"#;
         DECIMAL_FEWER r#"<circle cx="3.5" cy="14.5" r="1"/><rect x="6" y="5" width="7" height="11" rx="3.5"/><path d="M15 10h3"/>"#;
         SUM r#"<path d="M14.5 6V4h-9l5 6-5 6h9v-2"/>"#;

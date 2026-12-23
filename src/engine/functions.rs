@@ -1118,5 +1118,14 @@ fn format_pattern(n: f64, pat: &str) -> String {
     } else {
         ""
     };
-    format!("{sign}{prefix}{pad}{s}{suffix}")
+    let style = crate::money::NumberStyle::system();
+    let localized: String = s
+        .chars()
+        .map(|c| match c {
+            ',' => style.group,
+            '.' => style.decimal,
+            c => c,
+        })
+        .collect();
+    format!("{sign}{prefix}{pad}{localized}{suffix}")
 }

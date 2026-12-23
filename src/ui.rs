@@ -26,7 +26,7 @@ pub const ENTRY_W: f32 = SIDEBAR_W - 2.0 * LIST_PAD;
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     // Presses in the toolbar leave the keyboard with the grid.
     cx.keyboard_focus_only();
-    let dark = cx.system_dark();
+    let dark = app.theme.is_dark(cx.system_dark());
     let t = theme(dark);
     let mut kit = Kit::neutral(dark);
     kit.c.bg_accent = t.accent;
@@ -695,16 +695,14 @@ fn when(ms: i64, today: f64) -> String {
     match (today - day) as i64 {
         ..=0 => {
             let l = LocalTime::at(ms);
-            format!(
-                "{}:{:02} {}",
-                (l.hour + 11) % 12 + 1,
-                l.minute,
-                if l.hour < 12 { "AM" } else { "PM" }
-            )
+            date::time_of_day(i64::from(l.hour), i64::from(l.minute))
         }
-        1 => "Yesterday".into(),
+        1 => date::yesterday().into(),
         2..=6 => date::pattern(day, "dddd").unwrap_or_default(),
-        _ => date::pattern(day, "m/d/yy").unwrap_or_default(),
+        _ => {
+            let pattern = if date::day_first() { "d/m/yy" } else { "m/d/yy" };
+            date::pattern(day, pattern).unwrap_or_default()
+        }
     }
 }
 
@@ -892,6 +890,17 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                     ),
                 )
                 .child(gap())
+                .child({
+                    let (icon, label) = match app.theme {
+                        crate::theme::ThemeMode::System => (&icons::CONTRAST, "Theme: System"),
+                        crate::theme::ThemeMode::Light => (&icons::SUN, "Theme: Light"),
+                        crate::theme::ThemeMode::Dark => (&icons::MOON, "Theme: Dark"),
+                    };
+                    icon_button(t, "theme", label, icon, false)
+                        .on_press(|s: &mut App, tx: &mut Tx| {
+                            open_menu(tx, actions::theme_menu(s), "theme");
+                        })
+                })
                 .child(
                     button(t, "zoom", "Zoom")
                         .px(8.0)
@@ -1032,7 +1041,7 @@ fn summary(app: &App, t: &Theme) -> Option<El> {
         parts.push(("Sum", shown(s.sum)));
         let mean = s.sum / s.numbers as f64;
         let mean = if s.format == Format::Auto {
-            value::general(value::round_half_up(mean, 2), 12)
+            value::general_local(value::round_half_up(mean, 2), 12)
         } else {
             shown(mean)
         };
