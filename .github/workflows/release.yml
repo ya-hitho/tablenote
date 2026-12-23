@@ -1,0 +1,62 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds a Linux tarball and publishes it once the tests have passed
+# on main for the same commit.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # The release notes read the commits since the previous tag.
+          fetch-depth: 0
+
+      - name: Check the tag matches the app's version
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release
+          save-if: false
+
+      - name: Install runtime libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon0 libwayland-client0
+
+      - name: Build
+        run: scripts/linux-app.sh
+
+      - name: Package
+        run: tar -C dist/linux -czf dist/tablenote-linux-x86_64.tar.gz .
+
+      - name: Wait for the tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          result=waiting
+          while [ "$result" = waiting ]; do
+            result=$(gh run list --workflow tests.yml --branch main --commit "$GITHUB_SHA" --limit 1 --json status,conclusion \
+              --jq 'if length == 0 then "missing" elif .[0].status == "completed" then .[0].conclusion else "waiting" end')
+            if [ "$result" = waiting ]; then sleep 10; fi
+          done
+          if [ "$result" != success ]; then
+            echo "::error::Tests on main for this commit: $result. Push the commit to main and let them pass, then rerun this job."
+            exit 1
+          fi
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" dist/tablenote-linux-x86_64.tar.gz --verify-tag --notes-file "$RUNNER_TEMP/notes.md" --title "tablenote ${GITHUB_REF_NAME#v}"
