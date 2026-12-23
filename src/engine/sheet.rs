@@ -4,7 +4,7 @@
 //! undo keeps whole sheets instead of inverse operations.
 
 use std::cell::Cell as StdCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
@@ -128,6 +128,8 @@ pub struct Style {
     pub format: Format,
     #[serde(skip_serializing_if = "is_default")]
     pub decimals: Option<u8>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub wrap: bool,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -169,6 +171,9 @@ pub struct Sheet {
     cells: Rc<BTreeMap<Pos, Cell>>,
     widths: Rc<BTreeMap<u32, f32>>,
     heights: Rc<BTreeMap<u32, f32>>,
+    merges: Rc<BTreeMap<Pos, Rect>>,
+    /// Rows with wrapped cells and the columns they are in, kept in step with `cells`.
+    wraps: Rc<BTreeMap<u32, BTreeSet<u32>>>,
     /// The first row stays in view while the rest scrolls, and sorting leaves it alone.
     pub header: bool,
     cols: u32,
@@ -181,6 +186,8 @@ impl Default for Sheet {
             cells: Rc::default(),
             widths: Rc::default(),
             heights: Rc::default(),
+            merges: Rc::default(),
+            wraps: Rc::default(),
             header: false,
             cols: START_COLS,
             rows: START_ROWS,
@@ -240,10 +247,146 @@ impl Sheet {
         Rc::make_mut(&mut self.heights).insert(row, height.clamp(18.0, 400.0).round());
     }
 
+    /// Returns a row to its automatic height.
+    pub fn reset_row_height(&mut self, row: u32) {
+        Rc::make_mut(&mut self.heights).remove(&row);
+    }
+
+    pub fn merges(&self) -> &BTreeMap<Pos, Rect> {
+        &self.merges
+    }
+
+    /// The merged area that contains `p`, if any.
+    pub fn merge_at(&self, p: Pos) -> Option<Rect> {
+        if self.merges.is_empty() {
+            return None;
+        }
+        self.merges.values().find(|m| m.contains(p)).copied()
+    }
+
+    /// The top-left cell for `p` when it is in a merged area.
+    pub fn anchor(&self, p: Pos) -> Pos {
+        self.merge_at(p).map_or(p, |m| m.min)
+    }
+
+    pub fn wraps(&self) -> &BTreeMap<u32, BTreeSet<u32>> {
+        &self.wraps
+    }
+
+    fn set_wrap(&mut self, p: Pos, on: bool) {
+        let wraps = Rc::make_mut(&mut self.wraps);
+        if on {
+            wraps.entry(p.row).or_default().insert(p.col);
+        } else if let Some(cols) = wraps.get_mut(&p.row) {
+            cols.remove(&p.col);
+            if cols.is_empty() {
+                wraps.remove(&p.row);
+            }
+        }
+    }
+
+    fn rebuild_wraps(&mut self) {
+        let mut wraps: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+        for (p, c) in self.cells.iter() {
+            if c.style.wrap {
+                wraps.entry(p.row).or_default().insert(p.col);
+            }
+        }
+        self.wraps = Rc::new(wraps);
+    }
+
+    fn overlaps_merge(&self, r: Rect) -> bool {
+        self.merges.values().any(|m| rects_overlap(*m, r))
+    }
+
+    /// Merges a range, keeping the top-left cell and discarding the rest.
+    pub fn merge(&mut self, r: Rect) -> Option<Rect> {
+        if r.is_single() {
+            return None;
+        }
+        let mut region = r;
+        loop {
+            let mut next = region;
+            for m in self.merges.values() {
+                if rects_overlap(*m, next) {
+                    next = Rect::new(
+                        Pos::new(next.min.col.min(m.min.col), next.min.row.min(m.min.row)),
+                        Pos::new(next.max.col.max(m.max.col), next.max.row.max(m.max.row)),
+                    );
+                }
+            }
+            if next == region {
+                break;
+            }
+            region = next;
+        }
+        if self.header && region.min.row == 0 && region.max.row > 0 {
+            return None;
+        }
+        self.install_merge(region);
+        Some(region)
+    }
+
+    /// Adds a merged area saved with the table, without changing its cells.
+    pub fn add_merge(&mut self, r: Rect) {
+        if r.is_single() || (self.header && r.min.row == 0 && r.max.row > 0) {
+            return;
+        }
+        let top = self.cells.get(&r.min).cloned().unwrap_or_default();
+        {
+            let cells = Rc::make_mut(&mut self.cells);
+            cells.retain(|p, _| !r.contains(*p));
+            if !top.is_blank() {
+                cells.insert(r.min, top);
+            }
+        }
+        {
+            let merges = Rc::make_mut(&mut self.merges);
+            merges.retain(|_, m| !rects_overlap(*m, r));
+            merges.insert(r.min, r);
+        }
+        self.cols = self.cols.max(r.max.col + 1).min(MAX_COLS);
+        self.rows = self.rows.max(r.max.row + 1).min(MAX_ROWS);
+        self.rebuild_wraps();
+        self.grow();
+    }
+
+    fn install_merge(&mut self, r: Rect) {
+        let top = self.cells.get(&r.min).cloned().unwrap_or_default();
+        {
+            let cells = Rc::make_mut(&mut self.cells);
+            cells.retain(|p, _| !r.contains(*p));
+            if !top.is_blank() {
+                cells.insert(r.min, top);
+            }
+        }
+        {
+            let merges = Rc::make_mut(&mut self.merges);
+            merges.retain(|_, m| !rects_overlap(*m, r));
+            merges.insert(r.min, r);
+        }
+        self.cols = self.cols.max(r.max.col + 1).min(MAX_COLS);
+        self.rows = self.rows.max(r.max.row + 1).min(MAX_ROWS);
+        self.rebuild_wraps();
+        self.grow();
+    }
+
+    /// Splits every merged area that overlaps `r`.
+    pub fn unmerge(&mut self, r: Rect) -> bool {
+        let before = self.merges.len();
+        let merges = Rc::make_mut(&mut self.merges);
+        merges.retain(|_, m| !rects_overlap(*m, r));
+        before != self.merges.len()
+    }
+
     /// One past the last column and row that hold anything.
     pub fn used(&self) -> (u32, u32) {
-        let cols = self.cells.last_key_value().map_or(0, |(p, _)| p.col + 1);
-        let rows = self.cells.keys().map(|p| p.row + 1).max().unwrap_or(0);
+        let mut cols = self.cells.last_key_value().map_or(0, |(p, _)| p.col + 1);
+        let mut rows = self.cells.keys().map(|p| p.row + 1).max().unwrap_or(0);
+        for m in self.merges.values() {
+            cols = cols.max(m.max.col + 1);
+            rows = rows.max(m.max.row + 1);
+        }
         (cols, rows)
     }
 
@@ -258,11 +401,21 @@ impl Sheet {
         if p.col >= MAX_COLS || p.row >= MAX_ROWS {
             return;
         }
-        let cells = Rc::make_mut(&mut self.cells);
-        if cell.is_blank() {
-            cells.remove(&p);
-        } else {
-            cells.insert(p, cell);
+        let p = if self.merges.is_empty() { p } else { self.anchor(p) };
+        let old = self.cells.get(&p).is_some_and(|c| c.style.wrap);
+        let new = !cell.is_blank() && cell.style.wrap;
+        {
+            let cells = Rc::make_mut(&mut self.cells);
+            if cell.is_blank() {
+                cells.remove(&p);
+            } else {
+                cells.insert(p, cell);
+            }
+        }
+        if old != new {
+            self.set_wrap(p, new);
+        } else if new {
+            self.set_wrap(p, true);
         }
         if p.col + 1 >= self.cols || p.row + 1 >= self.rows {
             self.grow();
@@ -271,6 +424,7 @@ impl Sheet {
 
     /// Enters text as if typed: `$5` and `10%` also set how the cell shows its number.
     pub fn enter(&mut self, p: Pos, input: &str) {
+        let p = if self.merges.is_empty() { p } else { self.anchor(p) };
         let mut cell = self.cells.get(&p).cloned().unwrap_or_default();
         let mut input = input.to_string();
         if cell.style.format != Format::Text && !input.starts_with('=') {
@@ -292,7 +446,13 @@ impl Sheet {
     }
 
     pub fn clear(&mut self, r: Rect) {
-        for p in self.filled(r) {
+        let mut filled = self.filled(r);
+        for m in self.merges.values() {
+            if rects_overlap(*m, r) && !filled.contains(&m.min) {
+                filled.push(m.min);
+            }
+        }
+        for p in filled {
             let cell = Cell {
                 input: "".into(),
                 style: self.style(p),
@@ -316,6 +476,7 @@ impl Sheet {
     /// part in use, so colouring a column doesn't create a cell in every row.
     pub fn restyle(&mut self, r: Rect, f: impl Fn(&mut Style)) {
         for p in self.trim(r).iter() {
+            let p = if self.merges.is_empty() { p } else { self.anchor(p) };
             let mut cell = self.cells.get(&p).cloned().unwrap_or_default();
             f(&mut cell.style);
             self.put(p, cell);
@@ -349,6 +510,20 @@ impl Sheet {
             })
             .collect();
         self.cells = Rc::new(cells);
+        self.merges = {
+            let old = std::mem::take(Rc::make_mut(&mut self.merges));
+            let mut next = BTreeMap::new();
+            for m in old.into_values() {
+                let (Some(a), Some(b)) = (edit.moved_pos(m.min), edit.moved_pos(m.max)) else {
+                    continue;
+                };
+                let r = Rect::new(a, b);
+                if !r.is_single() {
+                    next.insert(r.min, r);
+                }
+            }
+            Rc::new(next)
+        };
         if edit.cols {
             self.widths = Rc::new(
                 self.widths
@@ -372,6 +547,7 @@ impl Sheet {
         } else {
             self.rows = resize(self.rows, START_ROWS, MAX_ROWS);
         }
+        self.rebuild_wraps();
         self.grow();
     }
 
@@ -385,6 +561,9 @@ impl Sheet {
     /// The part of a selection a sort reorders: its filled rows, without the header or a total
     /// that closes them.
     pub fn sort_within(&self, r: Rect) -> Option<Rect> {
+        if self.overlaps_merge(r) {
+            return None;
+        }
         let mut r = self.trim(r);
         if self.header && r.min.row == 0 {
             r.min.row = 1;
@@ -402,12 +581,18 @@ impl Sheet {
         if (r.min.col..=r.max.col).any(closes) {
             r.max.row -= 1;
         }
+        if self.overlaps_merge(r) {
+            return None;
+        }
         (r.max.row > r.min.row).then_some(r)
     }
 
     /// The rows a sort by `at`'s column would reorder: the run of filled cells around it, leaving
     /// out the header and any total beneath.
     pub fn sort_region(&self, at: Pos) -> Option<Rect> {
+        if self.overlaps_merge(Rect::cell(at)) {
+            return None;
+        }
         let first = u32::from(self.header);
         let sortable = |row: u32| {
             let p = Pos::new(at.col, row);
@@ -425,11 +610,15 @@ impl Sheet {
             hi += 1;
         }
         let cols = self.used().0;
-        (hi > lo).then(|| Rect::new(Pos::new(0, lo), Pos::new(cols - 1, hi)))
+        let r = Rect::new(Pos::new(0, lo), Pos::new(cols - 1, hi));
+        (!self.overlaps_merge(r)).then_some(r)
     }
 
     /// Reorders the rows of `region` by one column. Empty cells always sort last.
     pub fn sort(&mut self, region: Rect, col: u32, descending: bool, values: &Values) {
+        if self.overlaps_merge(region) {
+            return;
+        }
         let key = |row: u32| {
             values
                 .get(&Pos::new(col, row))
@@ -507,6 +696,13 @@ impl Sheet {
             }
         }
     }
+}
+
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    a.min.col <= b.max.col
+        && b.min.col <= a.max.col
+        && a.min.row <= b.max.row
+        && b.min.row <= a.max.row
 }
 
 /// A run the fill handle can continue.

@@ -256,6 +256,8 @@ pub mod icons {
         LEFT r#"<path d="M3.5 5h13M3.5 10h8M3.5 15h11"/>"#;
         CENTER r#"<path d="M3.5 5h13M6 10h8M4.5 15h11"/>"#;
         RIGHT r#"<path d="M3.5 5h13M8.5 10h8M5.5 15h11"/>"#;
+        WRAP r#"<path d="M3.5 4.5h13M3.5 9h9.5a2.75 2.75 0 0 1 0 5.5H8"/><path d="M10 12l-2.5 2.5L10 17"/><path d="M3.5 15h2"/>"#;
+        MERGE r#"<rect x="3" y="4.5" width="14" height="11" rx="2"/><path d="M6 10h8M8 8l2 2-2 2M12 8l-2 2 2 2"/>"#;
         CONTRAST r#"<circle cx="10" cy="10" r="7"/><path d="M10 3v14"/><path d="M10 3a7 7 0 0 1 0 14z" fill="currentColor" stroke="none"/>"#;
         SUN r#"<circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.35 4.35l1.4 1.4M14.25 14.25l1.4 1.4M15.65 4.35l-1.4 1.4M5.75 14.25l-1.4 1.4"/>"#;
         MOON r#"<path d="M16.2 12.4A6.5 6.5 0 0 1 7.6 3.8a7 7 0 1 0 8.6 8.6z"/>"#;

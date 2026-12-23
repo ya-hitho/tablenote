@@ -21,14 +21,20 @@ impl App {
     /// Moves the active cell, or the selection's far corner when extending.
     pub fn go(&mut self, step: (i32, i32), extend: bool, tx: &mut Tx) {
         let sel = self.sel();
-        let to = grid::step(
-            self.sheet(),
-            if extend { sel.far } else { sel.active },
-            step,
-        );
-        self.select(if extend { sel.active } else { to }, to);
+        let sheet = self.sheet();
+        let start = if extend { sel.far } else { sel.active };
+        let mut to = grid::step(sheet, start, step);
+        let mut active = to;
+        if extend {
+            to = grid::extent_point(sheet, to, sel.active);
+            active = sel.active;
+        } else if let Some(m) = sheet.merge_at(to) {
+            active = m.min;
+            to = m.max;
+        }
+        self.select(active, to);
         self.tab_from = None;
-        grid::reveal(self, to, tx);
+        grid::reveal(self, active, tx);
     }
 
     /// Jumps to the end of the run of filled cells, as Command-arrow does.
@@ -206,6 +212,17 @@ impl App {
             "text" => self.format(Format::Text, tx),
             "more-decimals" => self.decimals(1, tx),
             "fewer-decimals" => self.decimals(-1, tx),
+            "wrap" => {
+                let on = !self.style().wrap;
+                self.restyle(tx, move |st| st.wrap = on);
+            }
+            "merge" => self.toggle_merge(tx),
+            "unmerge" => {
+                let r = self.sheet().trim(self.sel().rect());
+                self.change(tx, |s| {
+                    s.unmerge(r);
+                });
+            }
             "row-above" => self.change(tx, |s| s.splice(rows(r.min.row, h))),
             "row-below" => self.change(tx, |s| s.splice(rows(r.max.row + 1, h))),
             "col-left" => self.change(tx, |s| s.splice(cols(r.min.col, w))),
@@ -271,6 +288,29 @@ impl App {
     pub fn restyle(&mut self, tx: &mut Tx, f: impl Fn(&mut Style)) {
         let r = self.sel().rect();
         self.change(tx, |s| s.restyle(r, f));
+    }
+
+    /// Merges the selection, or splits it when it is already one merged area.
+    fn toggle_merge(&mut self, tx: &mut Tx) {
+        let sel = self.sel().rect();
+        let r = self.sheet().trim(sel);
+        if let Some(m) = self.sheet().merge_at(self.sel().active)
+            && (m == sel || m == r)
+        {
+            self.change(tx, |s| {
+                s.unmerge(m);
+            });
+            return;
+        }
+        if r.is_single() {
+            return;
+        }
+        self.change(tx, |s| {
+            s.merge(r);
+        });
+        if let Some(m) = self.sheet().merge_at(r.min) {
+            self.select(m.min, m.max);
+        }
     }
 
     fn align(&mut self, a: HAlign, tx: &mut Tx) {
@@ -408,12 +448,20 @@ impl App {
             .iter()
             .map(|p| self.sheet().cell(p).cloned().unwrap_or_default())
             .collect();
+        let merges = self
+            .sheet()
+            .merges()
+            .values()
+            .filter(|m| rect.contains(m.min) && rect.contains(m.max))
+            .copied()
+            .collect();
         tx.copy(text.clone());
         self.clip = Some(Clip {
             text,
             doc: self.doc().id.clone(),
             rect,
             cells,
+            merges,
             cut,
         });
     }
@@ -439,13 +487,15 @@ impl App {
                 Pos::new(at.min.col + w - 1, at.min.row + h - 1)
             };
             let dst = Rect::new(at.min, max);
-            let (cells, cut, src) = (c.cells, c.cut && c.doc == self.doc().id, c.rect);
+            let (cells, cut, src, merges) = (c.cells, c.cut && c.doc == self.doc().id, c.rect, c.merges);
             self.change(tx, |s| {
                 if cut {
+                    s.unmerge(src);
                     for p in src.iter() {
                         s.put(p, Cell::default());
                     }
                 }
+                s.unmerge(dst);
                 for p in dst.iter() {
                     let (dc, dr) = ((p.col - dst.min.col) % w, (p.row - dst.min.row) % h);
                     let mut cell = cells[(dr * w + dc) as usize].clone();
@@ -458,6 +508,20 @@ impl App {
                             crate::engine::parse::shift_input(&cell.input, dcol, drow).into();
                     }
                     s.put(p, cell);
+                }
+                for tile_r in (0..dst.rows()).step_by(h as usize) {
+                    for tile_c in (0..dst.cols()).step_by(w as usize) {
+                        for m in &merges {
+                            let c0 = dst.min.col + tile_c + (m.min.col - src.min.col);
+                            let r0 = dst.min.row + tile_r + (m.min.row - src.min.row);
+                            let c1 = dst.min.col + tile_c + (m.max.col - src.min.col);
+                            let r1 = dst.min.row + tile_r + (m.max.row - src.min.row);
+                            let target = Rect::new(Pos::new(c0, r0), Pos::new(c1, r1));
+                            if dst.contains(target.min) && dst.contains(target.max) {
+                                s.merge(target);
+                            }
+                        }
+                    }
                 }
             });
             dst
@@ -475,6 +539,7 @@ impl App {
                 )
             };
             self.change(tx, |s| {
+                s.unmerge(dst);
                 if single {
                     dst.iter().for_each(|p| s.enter(p, &rows[0][0]));
                     return;
@@ -623,8 +688,12 @@ pub fn cell_menu(app: &App) -> PopupMenu {
             ("", ""),
         ],
     );
+    let m = add_sorts(m, app);
+    let m = add(m, &[("", "")])
+        .item(PopupItem::new("wrap", "Wrap Text").checked(app.style().wrap))
+        .item(PopupItem::new("merge", merge_label(app)));
     add(
-        add_sorts(m, app),
+        m,
         &[
             ("", ""),
             ("clear", "Clear Contents"),
@@ -633,6 +702,16 @@ pub fn cell_menu(app: &App) -> PopupMenu {
             ("delete-cols", &cols),
         ],
     )
+}
+
+fn merge_label(app: &App) -> &'static str {
+    let sel = app.sel().rect();
+    let r = app.sheet().trim(sel);
+    let merged = app
+        .sheet()
+        .merge_at(app.sel().active)
+        .is_some_and(|m| m == sel || m == r);
+    if merged { "Unmerge Cells" } else { "Merge Cells" }
 }
 
 pub fn format_menu(app: &App) -> PopupMenu {

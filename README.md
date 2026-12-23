@@ -7,6 +7,8 @@ tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](h
 - System, light and dark themes, chosen from the toolbar or the View menu and remembered across launches.
 - The window title follows the name of the open table.
 - Over 100 of the functions you already know, from `SUM` and `IF` to `XLOOKUP`.
+- Wrap text inside cells, with rows growing to fit their wrapped lines. Resizing a column refits wrapped rows.
+- Merge cells into one area and split them again. The merged area keeps the top-left cell's value and style.
 - Column widths and row heights resize by dragging their header edge, including every selected column or row at once. Double-click a column edge to fit its contents or a row edge to reset its height.
 - View zoom from 50% to 200% in 5% steps with `Ctrl+=`, `Ctrl+-` and `Ctrl+0`. Zoom scales cells only; the column and row headers keep their size.
 - Sorting, filling, and undo.

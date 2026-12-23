@@ -4,7 +4,7 @@ use rune::prefs::Prefs;
 use rune::{Env, GesturePhase, Key, KeyEvent, Mods, Runtime, WheelEvent};
 
 use crate::app::App;
-use crate::engine::{Format, Pos};
+use crate::engine::{Format, Pos, Rect};
 use crate::money::Money;
 use crate::store::{self, Doc};
 use crate::theme::ThemeMode;
@@ -283,6 +283,73 @@ fn the_fill_handle_on_a_kept_header_row_drags_from_below_the_header() {
         (w.shown("A2"), w.shown("A3")),
         (days[1].to_string(), days[2].to_string())
     );
+}
+
+#[test]
+fn wrapping_text_grows_the_row_and_changing_the_width_refits_it() {
+    let mut w = Window::blank();
+    w.keys("one two three four five six seven eight nine ten\n");
+    w.click_cell("A1");
+    w.rt.update(|app, _| app.doc_mut().sheet.set_width(0, 64.0));
+    w.frames(2);
+    let row_gap = |w: &Window| w.at("A2").1 - w.at("A1").1;
+    let before = row_gap(&w);
+    assert!((before - 26.0).abs() < 0.01, "{before}");
+    w.click("wrap");
+    assert!(w.rt.state.sheet().style(pos("A1")).wrap);
+    let narrow = row_gap(&w);
+    assert!(narrow > before + 20.0, "{narrow}");
+    w.rt.update(|app, _| app.doc_mut().sheet.set_width(0, 320.0));
+    w.frames(2);
+    let wide = row_gap(&w);
+    assert!(wide < narrow && wide >= 26.0, "{wide}");
+    w.click("wrap");
+    w.rt.update(|app, _| app.doc_mut().sheet.set_width(0, 64.0));
+    w.frames(2);
+    assert!(!w.rt.state.sheet().style(pos("A1")).wrap);
+    assert!((row_gap(&w) - 26.0).abs() < 0.01);
+}
+
+#[test]
+fn merging_cells_keeps_the_corner_and_selects_the_whole_area() {
+    let mut w = Window::blank();
+    w.keys("A\tB\tC\n1\t2\t3\n");
+    w.drag(w.at("A1"), w.at("B2"));
+    assert_eq!(w.selected(), "A1:B2");
+    w.click("merge");
+    let area = Rect::new(pos("A1"), pos("B2"));
+    assert_eq!(w.rt.state.sheet().merges().values().next().copied(), Some(area));
+    assert_eq!(w.input("A1"), "A");
+    assert_eq!((w.input("B1"), w.input("A2"), w.input("B2")), ("", "", ""));
+    assert_eq!(w.selected(), "A1:B2");
+    w.click_cell("C3");
+    w.click_cell("B2");
+    assert_eq!(w.selected(), "A1:B2");
+    w.click("merge");
+    assert!(w.rt.state.sheet().merges().is_empty());
+    assert_eq!((w.input("A1"), w.input("B1"), w.input("A2"), w.input("B2")), ("A", "", "", ""));
+    w.cmd('z');
+    assert_eq!(w.rt.state.sheet().merges().len(), 1);
+    w.cmd('z');
+    assert!(w.rt.state.sheet().merges().is_empty());
+    assert_eq!((w.input("A1"), w.input("B1"), w.input("A2"), w.input("B2")), ("A", "B", "1", "2"));
+}
+
+#[test]
+fn a_merged_area_is_saved_with_its_wrap_style() {
+    let mut w = Window::blank();
+    w.keys("long wrapped text here\tB\n");
+    w.click_cell("A1");
+    w.click("wrap");
+    w.drag(w.at("A1"), w.at("B1"));
+    w.click("merge");
+    let saved = w.rt.state.doc();
+    let back = store::Saved::parse(&store::Saved::of(saved).json())
+        .unwrap()
+        .sheet();
+    assert_eq!(back.merges().values().next().copied(), Some(Rect::new(pos("A1"), pos("B1"))));
+    assert!(back.style(pos("A1")).wrap);
+    assert_eq!(back.input(pos("A1")), "long wrapped text here");
 }
 
 #[test]
@@ -971,6 +1038,48 @@ mod agent {
         assert_eq!(w.rt.state.docs.len(), before);
         assert!(w.rt.state.sheet().cells().is_empty());
         assert!(w.rt.state.doc().undo.is_empty());
+    }
+
+    #[test]
+    fn an_agent_can_wrap_and_merge_cells() {
+        let mut w = Window::blank();
+        let id = w.rt.state.doc().id.clone();
+        w.agent(
+            "write_cells",
+            json!({"table": id, "start": "A1", "rows": [["A", "B", "C"]]}),
+        )
+        .unwrap();
+        w.agent(
+            "format_cells",
+            json!({"table": id, "range": "A1:C1", "wrap": true}),
+        )
+        .unwrap();
+        w.agent("merge_cells", json!({"table": id, "range": "A1:B1"}))
+            .unwrap();
+        let sheet = w.rt.state.sheet();
+        assert_eq!(sheet.merges().values().next().copied(), Some(Rect::new(pos("A1"), pos("B1"))));
+        assert!(sheet.style(pos("A1")).wrap);
+        assert_eq!((w.input("A1"), w.input("B1")), ("A", ""));
+        let read = w
+            .agent("read_table", json!({"table": id, "range": "A1:B1", "styles": true}))
+            .unwrap();
+        assert_eq!(read["merges"], json!(["A1:B1"]));
+        assert_eq!(read["styles"]["A1"]["wrap"], json!(true));
+        assert_eq!(read["rows"], json!([["A", ""]]));
+        let back = store::Saved::parse(&store::Saved::of(w.rt.state.doc()).json())
+            .unwrap()
+            .sheet();
+        assert_eq!(back.merges().len(), 1);
+        assert!(back.style(pos("A1")).wrap);
+
+        w.agent("unmerge_cells", json!({"table": id, "range": "A1:B1"}))
+            .unwrap();
+        assert!(w.rt.state.sheet().merges().is_empty());
+        assert_eq!(w.input("A1"), "A");
+        let error = w
+            .agent("merge_cells", json!({"table": id, "range": "C1"}))
+            .unwrap_err();
+        assert!(error.contains("two cells"), "{error}");
     }
 
     #[test]

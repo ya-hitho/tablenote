@@ -49,7 +49,13 @@ impl App {
         let end = text.len();
         self.input = TextEdit::new(text);
         self.input.set_caret(end);
-        self.doc_mut().sel = crate::store::Selection::cell(pos);
+        self.doc_mut().sel = match self.sheet().merge_at(pos) {
+            Some(m) => crate::store::Selection {
+                active: m.min,
+                far: m.max,
+            },
+            None => crate::store::Selection::cell(pos),
+        };
         self.editing = Some(Editing {
             pos,
             place,

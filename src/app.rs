@@ -35,6 +35,8 @@ pub struct Clip {
     pub doc: String,
     pub rect: Rect,
     pub cells: Vec<Cell>,
+    /// The merged areas wholly inside `rect`, so a paste inside the app carries them too.
+    pub merges: Vec<Rect>,
     pub cut: bool,
 }
 

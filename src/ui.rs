@@ -792,6 +792,10 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
     let align_button = |key: &'static str, label: &str, glyph, a| {
         icon_button(t, key, label, glyph, align == Some(a)).on_press(command(key))
     };
+    let selected_merge = app.sheet().merge_at(app.sel().active).is_some_and(|m| {
+        let sel = app.sel().rect();
+        m == sel || m == app.sheet().trim(sel)
+    });
     let swatch_button = |key: &'static str, label: &str, glyph, p: Popover, tint: Color| {
         button(t, key, label)
             .child(
@@ -875,6 +879,14 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                     &icons::RIGHT,
                     HAlign::Right,
                 ))
+                .child(
+                    icon_button(t, "wrap", "Wrap Text", &icons::WRAP, style.wrap)
+                        .on_press(command("wrap")),
+                )
+                .child(
+                    icon_button(t, "merge", "Merge Cells", &icons::MERGE, selected_merge)
+                        .on_press(command("merge")),
+                )
                 .child(
                     icon_button(t, "total", "Insert Total", &icons::SUM, false).on_press(
                         |_: &mut App, tx: &mut Tx| open_menu(tx, actions::total_menu(), "total"),

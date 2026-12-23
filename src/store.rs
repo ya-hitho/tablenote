@@ -10,7 +10,7 @@ use std::{
 use rune::prefs::Prefs;
 use serde::{Deserialize, Serialize};
 
-use crate::engine::{Cell, Pos, Sheet, Style};
+use crate::engine::{Cell, Pos, Rect, Sheet, Style};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::sync::Synced;
 
@@ -75,6 +75,8 @@ pub struct Saved {
     widths: Vec<(u32, f32)>,
     #[serde(default)]
     heights: Vec<(u32, f32)>,
+    #[serde(default)]
+    merges: Vec<(u32, u32, u32, u32)>,
     cells: Vec<(u32, u32, String, Style)>,
 }
 
@@ -86,6 +88,12 @@ impl Saved {
             header: doc.sheet.header,
             widths: doc.sheet.widths().iter().map(|(c, w)| (*c, *w)).collect(),
             heights: doc.sheet.heights().iter().map(|(r, h)| (*r, *h)).collect(),
+            merges: doc
+                .sheet
+                .merges()
+                .values()
+                .map(|m| (m.min.col, m.min.row, m.max.col, m.max.row))
+                .collect(),
             cells: doc
                 .sheet
                 .cells()
@@ -120,6 +128,13 @@ impl Saved {
                     style,
                 },
             );
+        }
+        for (c0, r0, c1, r1) in self.merges {
+            let r = Rect::new(
+                Pos::new(c0.min(crate::engine::refs::MAX_COLS - 1), r0.min(crate::engine::refs::MAX_ROWS - 1)),
+                Pos::new(c1.min(crate::engine::refs::MAX_COLS - 1), r1.min(crate::engine::refs::MAX_ROWS - 1)),
+            );
+            sheet.add_merge(r);
         }
         sheet
     }

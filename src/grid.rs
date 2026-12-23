@@ -83,8 +83,96 @@ fn cell_font_for(app: &App, bold: bool, italic: bool) -> rune::TextStyle {
     cell_font(bold, italic, zoom(app))
 }
 
+/// A wrapped cell's line height before zoom, matching Rune's default 1.25 line height.
+const CELL_LINE: f32 = 13.0 * 1.25;
+/// Space above and below the lines of a wrapped cell.
+const WRAP_PAD: f32 = 8.0;
+
+/// How many lines `text` takes when wrapped to `width`, at the cell font.
+fn wrap_lines(text: &str, width: f32, bold: bool) -> usize {
+    let width = width.max(1.0);
+    let mut total = 0;
+    for para in text.split('\n') {
+        if para.is_empty() {
+            total += 1;
+            continue;
+        }
+        let chars: Vec<char> = para.chars().collect();
+        let mut start = 0;
+        while start < chars.len() {
+            let mut i = start;
+            let mut w = 0.0;
+            let mut last_break = None;
+            while i < chars.len() {
+                let cw = base_text_width(&chars[i].to_string(), bold);
+                if w + cw > width && i > start {
+                    break;
+                }
+                w += cw;
+                i += 1;
+                if chars[i - 1] == ' ' {
+                    last_break = Some(i);
+                }
+            }
+            if i < chars.len() && let Some(b) = last_break {
+                i = b;
+            }
+            total += 1;
+            start = i.max(start + 1);
+        }
+    }
+    total.max(1)
+}
+
+/// The needed height of a wrapped row, unless a custom height was chosen.
+fn auto_row_height(app: &App, row: u32) -> f32 {
+    let sheet = app.sheet();
+    let mut need = crate::engine::sheet::DEFAULT_ROW_HEIGHT;
+    let Some(cols) = sheet.wraps().get(&row) else {
+        return need;
+    };
+    for &col in cols {
+        let p = Pos::new(col, row);
+        let Some(cell) = sheet.cell(p) else {
+            continue;
+        };
+        if !cell.style.wrap {
+            continue;
+        }
+        let area = sheet.merge_at(p).unwrap_or_else(|| Rect::cell(p));
+        if area.min != p {
+            continue;
+        }
+        let span: f32 = (area.min.col..=area.max.col)
+            .map(|c| sheet.width(c))
+            .sum();
+        let room = (span - 2.0 * PAD).max(1.0);
+        let shown = app.calc.display(sheet, p);
+        let lines = wrap_lines(&shown, room, cell.style.bold);
+        let needed = lines as f32 * CELL_LINE + WRAP_PAD;
+        let mut row_need = needed;
+        if area.max.row > area.min.row {
+            let others: f32 = (area.min.row + 1..=area.max.row)
+                .map(|r| sheet.heights().get(&r).copied().unwrap_or(crate::engine::sheet::DEFAULT_ROW_HEIGHT))
+                .sum();
+            row_need = (needed - others).max(crate::engine::sheet::DEFAULT_ROW_HEIGHT);
+        }
+        need = need.max(row_need);
+    }
+    need
+}
+
+/// A row's height before zoom: its chosen height, or the height its wrapped text needs.
+fn raw_row_height(app: &App, row: u32) -> f32 {
+    let sheet = app.sheet();
+    if let Some(h) = sheet.heights().get(&row) {
+        return *h;
+    }
+    auto_row_height(app, row)
+}
+
 fn row_height(app: &App, row: u32) -> f32 {
-    app.sheet().row_height(row) * zoom(app)
+    raw_row_height(app, row) * zoom(app)
 }
 
 /// The top of `row` in the scrolling body, measured from the first scrolling row.
@@ -94,19 +182,22 @@ fn body_y(app: &App, row: u32) -> f32 {
     if row <= from {
         return 0.0;
     }
-    (from..row).map(|r| sheet.row_height(r)).sum::<f32>() * zoom(app)
+    (from..row).map(|r| raw_row_height(app, r)).sum::<f32>() * zoom(app)
 }
 
 fn body_height(app: &App) -> f32 {
     let sheet = app.sheet();
     let from = first_row(sheet);
-    (from..sheet.rows()).map(|r| sheet.row_height(r)).sum::<f32>() * zoom(app)
+    (from..sheet.rows())
+        .map(|r| raw_row_height(app, r))
+        .sum::<f32>()
+        * zoom(app)
 }
 
 fn strip_height(app: &App) -> f32 {
     let sheet = app.sheet();
     let from = first_row(sheet);
-    head_h(app) + (0..from).map(|r| sheet.row_height(r)).sum::<f32>() * zoom(app)
+    head_h(app) + (0..from).map(|r| raw_row_height(app, r)).sum::<f32>() * zoom(app)
 }
 
 fn row_at(app: &App, y: f32) -> u32 {
@@ -115,7 +206,7 @@ fn row_at(app: &App, y: f32) -> u32 {
     let z = zoom(app);
     let mut y = y.max(0.0);
     for r in from..sheet.rows() {
-        let h = sheet.row_height(r) * z;
+        let h = raw_row_height(app, r) * z;
         if y < h {
             return r;
         }
@@ -192,9 +283,44 @@ pub fn arrow(key: &Key) -> Option<(i32, i32)> {
 }
 
 pub fn step(sheet: &Sheet, p: Pos, (dc, dr): (i32, i32)) -> Pos {
+    let (mut col, mut row) = (p.col, p.row);
+    if let Some(m) = sheet.merge_at(p) {
+        if dc > 0 {
+            col = m.max.col;
+        } else if dc < 0 {
+            col = m.min.col;
+        }
+        if dr > 0 {
+            row = m.max.row;
+        } else if dr < 0 {
+            row = m.min.row;
+        }
+    }
     let to =
         |at: u32, d: i32, n: u32| (i64::from(at) + i64::from(d)).clamp(0, i64::from(n) - 1) as u32;
-    Pos::new(to(p.col, dc, sheet.cols()), to(p.row, dr, sheet.rows()))
+    sheet.anchor(Pos::new(to(col, dc, sheet.cols()), to(row, dr, sheet.rows())))
+}
+
+/// The far corner of a merged area under `p` for a selection anchored at `anchor`.
+pub fn extent_point(sheet: &Sheet, p: Pos, anchor: Pos) -> Pos {
+    let Some(m) = sheet.merge_at(p) else {
+        return p;
+    };
+    let col = if anchor.col <= m.min.col {
+        m.max.col
+    } else if anchor.col >= m.max.col {
+        m.min.col
+    } else {
+        m.max.col
+    };
+    let row = if anchor.row <= m.min.row {
+        m.max.row
+    } else if anchor.row >= m.max.row {
+        m.min.row
+    } else {
+        m.max.row
+    };
+    Pos::new(col, row)
 }
 
 /// Scrolls just far enough to show a cell.
@@ -266,17 +392,18 @@ fn cell_at(app: &App, x: f32, y: f32, from: Zone) -> Pos {
 
 fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
     let [x, y] = d.window;
-    let p = cell_at(app, x, y, zone);
+    let raw = cell_at(app, x, y, zone);
     let (last_col, last_row) = (app.sheet().cols() - 1, app.sheet().rows() - 1);
     match d.phase {
         Phase::Down => {
             app.swipe.close();
             let letters = zone == Zone::Strip && y - app.viewport[1] < head_h(app);
+            let anchor = app.sheet().anchor(raw);
             if app.can_point() {
-                app.hold = Some(Hold::Point(p));
+                app.hold = Some(Hold::Point(anchor));
                 let (a, b) = match zone {
-                    Zone::Gutter => (Pos::new(0, p.row), Pos::new(last_col, p.row)),
-                    _ => (p, p),
+                    Zone::Gutter => (Pos::new(0, anchor.row), Pos::new(last_col, anchor.row)),
+                    _ => (anchor, anchor),
                 };
                 app.point_at(a, b, tx);
                 return;
@@ -292,20 +419,27 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
                 }
                 Zone::Gutter => {
                     app.select(
-                        Pos::new(0, if extend { from.row } else { p.row }),
-                        Pos::new(last_col, p.row),
+                        Pos::new(0, if extend { from.row } else { raw.row }),
+                        Pos::new(last_col, raw.row),
                     );
                     Hold::Rows
                 }
                 Zone::Strip if letters => {
                     app.select(
-                        Pos::new(if extend { from.col } else { p.col }, 0),
-                        Pos::new(p.col, last_row),
+                        Pos::new(if extend { from.col } else { raw.col }, 0),
+                        Pos::new(raw.col, last_row),
                     );
                     Hold::Columns
                 }
                 _ => {
-                    app.select(if extend { from } else { p }, p);
+                    if extend {
+                        let far = extent_point(app.sheet(), raw, from);
+                        app.select(from, far);
+                    } else if let Some(m) = app.sheet().merge_at(anchor) {
+                        app.select(m.min, m.max);
+                    } else {
+                        app.select(anchor, anchor);
+                    }
                     if d.clicks == 2 {
                         app.begin_edit(Place::Cell, None, tx);
                         return;
@@ -317,12 +451,16 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
         }
         Phase::Move => {
             let active = app.sel().active;
+            let p = app.sheet().anchor(raw);
             match app.hold {
-                Some(Hold::Select) => app.select(active, p),
-                Some(Hold::Columns) => {
-                    app.select(Pos::new(active.col, 0), Pos::new(p.col, last_row))
+                Some(Hold::Select) => {
+                    let far = extent_point(app.sheet(), raw, active);
+                    app.select(active, far);
                 }
-                Some(Hold::Rows) => app.select(Pos::new(0, active.row), Pos::new(last_col, p.row)),
+                Some(Hold::Columns) => {
+                    app.select(Pos::new(active.col, 0), Pos::new(raw.col, last_row))
+                }
+                Some(Hold::Rows) => app.select(Pos::new(0, active.row), Pos::new(last_col, raw.row)),
                 Some(Hold::Point(a)) if a != p || app.can_point() => app.point_at(a, p, tx),
                 _ => return,
             }
@@ -486,7 +624,7 @@ fn resize_row(app: &mut App, d: &mut Drag, tx: &mut Tx, row: u32) {
         Phase::Down if d.clicks == 2 => {
             app.change(tx, |s| {
                 for r in rows.0..=rows.1 {
-                    s.set_row_height(r, crate::engine::sheet::DEFAULT_ROW_HEIGHT);
+                    s.reset_row_height(r);
                 }
             });
         }
@@ -494,7 +632,7 @@ fn resize_row(app: &mut App, d: &mut Drag, tx: &mut Tx, row: u32) {
             app.resize_before = Some(app.sheet().clone());
             app.hold = Some(Hold::ResizeRow {
                 row,
-                from: app.sheet().row_height(row),
+                from: raw_row_height(app, row),
             });
         }
         Phase::Move => {
@@ -554,6 +692,7 @@ fn context_menu(app: &mut App, at: PointerPress, tx: &mut Tx, zone: Zone) {
         match zone {
             Zone::Gutter => app.select(Pos::new(0, p.row), Pos::new(last.col, p.row)),
             _ if letters => app.select(Pos::new(p.col, 0), Pos::new(p.col, last.row)),
+            _ if let Some(m) = app.sheet().merge_at(p) => app.select(m.min, m.max),
             _ => app.select(p, p),
         }
     }
@@ -574,10 +713,9 @@ struct Layer {
 
 impl Layer {
     fn y(&self, app: &App, row: u32) -> f32 {
-        let sheet = app.sheet();
         self.origin.1
             + (self.origin.0..row)
-                .map(|r| sheet.row_height(r))
+                .map(|r| raw_row_height(app, r))
                 .sum::<f32>()
                 * zoom(app)
     }
@@ -628,6 +766,9 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
             .cells()
             .range(Pos::new(c, layer.rows.0)..Pos::new(c, layer.rows.1))
         {
+            if sheet.merge_at(*p).is_some() {
+                continue;
+            }
             let y = layer.y(app, p.row);
             let h = row_height(app, p.row);
             if let Some(tint) = cell.style.fill {
@@ -638,10 +779,37 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
                 );
             }
             if !cell.input.is_empty() && editing != Some(*p) {
-                texts.extend(cell_text(app, t, *p, x, y, w));
+                texts.extend(cell_text(app, t, *p, x, y, w, h));
             }
         }
         x += w;
+    }
+    if !sheet.merges().is_empty() {
+        let mut merged_texts = Vec::new();
+        for m in sheet.merges().values() {
+            if !meets(layer, *m) {
+                continue;
+            }
+            let mx = col_x(app, m.min.col);
+            let mw = col_x(app, m.max.col + 1) - mx;
+            let my = layer.y(app, m.min.row);
+            let mh = layer.y(app, m.max.row + 1) - my;
+            let style = sheet.style(m.min);
+            let bg = style.fill.map_or(t.bg, |tint| t.fill(tint));
+            out.push(
+                el().absolute(mx - hair, my - hair)
+                    .size(mw + hair, mh + hair)
+                    .fill(bg)
+                    .border(hair, t.line),
+            );
+            if let Some(cell) = sheet.cell(m.min)
+                && !cell.input.is_empty()
+                && editing != Some(m.min)
+            {
+                merged_texts.extend(cell_text(app, t, m.min, mx, my, mw, mh));
+            }
+        }
+        texts.extend(merged_texts);
     }
     // Long text entered left of the view still runs into it.
     for row in layer.rows.0..layer.rows.1 {
@@ -655,7 +823,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
             && let Some(p) = (0..cols.0)
                 .rev()
                 .map(|c| Pos::new(c, row))
-                .find(|p| !sheet.input(*p).is_empty())
+                .find(|p| !sheet.input(*p).is_empty() && sheet.merge_at(*p).is_none())
         {
             texts.extend(cell_text(
                 app,
@@ -664,6 +832,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
                 col_x(app, p.col),
                 layer.y(app, row),
                 col_w(app, p.col),
+                row_height(app, row),
             ));
         }
     }
@@ -677,12 +846,11 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     out
 }
 
-fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> Vec<El> {
+fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32, h: f32) -> Vec<El> {
     let sheet = app.sheet();
     let style = sheet.style(p);
     let computed = app.calc.values().get(&p);
     let value = computed.map_or(&Value::Empty, |c| &c.value);
-    let h = row_height(app, p.row);
     let ink = match (value, style.color) {
         (Value::Err(_), _) => t.danger,
         (_, Some(tint)) => t.ink(tint),
@@ -706,6 +874,7 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> Vec<El> {
     let format = computed.map_or(Format::Auto, |c| c.format);
     if let Value::Num(n) = value
         && format == Format::Accounting
+        && !style.wrap
     {
         let places = style.decimals.map_or(2, usize::from);
         let (mut symbol, mut amount) = Money::system().accounting_parts(*n, places);
@@ -726,7 +895,7 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> Vec<El> {
                 text(symbol.to_string())
                     .key(format!("{p}-currency"))
                     .a11y_hidden()
-                    .font(font.clone())
+                    .font(font)
                     .color(ink)
                     .align(Align::Start)
                     .align_y(Align::Center)
@@ -762,15 +931,18 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> Vec<El> {
     let need = text_width(app, &shown, style.bold);
     let room = w - 2.0 * pad(app);
     let (mut x, mut w) = (x, w);
+    let merged = sheet.merge_at(p).is_some();
     if let Value::Num(n) = value {
-        if need > room {
+        if need > room && !style.wrap {
             shown = squeeze(app, *n, format, style.decimals, room, style.bold);
         }
-    } else if need > room && align != HAlign::Center {
+    } else if need > room && align != HAlign::Center && !style.wrap && !merged {
         // Text runs on over empty neighbours.
         let free = |c: u32| {
             let q = Pos::new(c, p.row);
-            sheet.input(q).is_empty() && app.editing.as_ref().is_none_or(|e| e.pos != q)
+            sheet.input(q).is_empty()
+                && sheet.merge_at(q).is_none()
+                && app.editing.as_ref().is_none_or(|e| e.pos != q)
         };
         let mut c = p.col;
         while need > w - 2.0 * pad(app) {
@@ -789,7 +961,7 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> Vec<El> {
             w += col_w(app, c);
         }
     }
-    let e = text(shown)
+    let mut e = text(shown)
         .key(p.to_string())
         .font(cell_font_for(app, style.bold, style.italic))
         .color(ink)
@@ -799,10 +971,14 @@ fn cell_text(app: &App, t: &Theme, p: Pos, x: f32, y: f32, w: f32) -> Vec<El> {
             HAlign::Right => Align::End,
         })
         .align_y(Align::Center)
-        .truncate_fade()
         .absolute(x, y)
         .size(w, h)
         .px(pad(app));
+    e = if style.wrap {
+        e.wrap_anywhere()
+    } else {
+        e.truncate_fade()
+    };
     vec![e.inert()]
 }
 
@@ -923,7 +1099,11 @@ fn marks(app: &App, t: &Theme, layer: Layer) -> Vec<El> {
                 .key("range")
                 .fill(t.accent.alpha(if t.dark { 0.16 } else { 0.09 })),
         );
-        if (layer.rows.0..layer.rows.1).contains(&sel.active.row) {
+        let active_merged = app
+            .sheet()
+            .merge_at(sel.active)
+            .is_some_and(|m| m == r);
+        if !active_merged && (layer.rows.0..layer.rows.1).contains(&sel.active.row) {
             let one = boxed(app, layer, Rect::cell(sel.active));
             out.push(one.key("active").border(1.0, t.accent.alpha(0.6)));
         }
@@ -989,8 +1169,11 @@ fn clamp(app: &App, r: Rect) -> Rect {
 fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
     let sheet = app.sheet();
     let style = sheet.style(p);
-    let (x, y, w) = (col_x(app, p.col), layer.y(app, p.row), col_w(app, p.col));
-    let h = row_height(app, p.row);
+    let area = sheet.merge_at(p).unwrap_or_else(|| Rect::cell(p));
+    let x = col_x(app, area.min.col);
+    let w = col_x(app, area.max.col + 1) - x;
+    let y = layer.y(app, area.min.row);
+    let h = layer.y(app, area.max.row + 1) - y;
     let z = zoom(app);
     // Typing in the cell covers its fill.
     let fill = style.fill.filter(|_| place == Place::Bar);

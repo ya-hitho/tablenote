@@ -32,8 +32,9 @@ pub fn instructions() -> String {
          A:A. Use formulas for anything computed, so the table stays live. Right after \
          create_table, call open_table, so the person watches it take shape. The title already \
          shows above the cells, so leave it out of them. =SPARK(B2:M2) draws a small trend line \
-         inside its cell; there are no other charts, merged cells, or formulas that read other \
-         tables. Functions: {}.",
+         inside its cell; there are no charts or formulas that read other tables. Use \
+         merge_cells and unmerge_cells for merged areas, and format_cells with wrap for wrapped \
+         text. Functions: {}.",
         names.join(", ")
     )
 }
@@ -128,6 +129,27 @@ pub fn tools() -> Vec<Json> {
                 "fill": tint("Background"),
                 "format": {"enum": ["Auto", "Number", "Currency", "Accounting", "Percent", "Date", "Text"]},
                 "decimals": {"type": ["integer", "null"], "minimum": 0, "maximum": 10},
+                "wrap": {"type": "boolean", "description": "Wrap text inside the cell. Default: unchanged."},
+            }),
+        ),
+        tool(
+            "merge_cells",
+            "Merge a range of cells into one. The top-left cell's content is kept.",
+            false,
+            &["table", "range"],
+            json!({
+                "table": table,
+                "range": {"type": "string", "description": "At least two cells, such as A1:B2."},
+            }),
+        ),
+        tool(
+            "unmerge_cells",
+            "Unmerge any merged cells that overlap a range. Each merged area keeps its top-left cell.",
+            false,
+            &["table", "range"],
+            json!({
+                "table": table,
+                "range": {"type": "string", "description": "Such as A1:B2, or a single cell inside a merged area."},
             }),
         ),
         tool(
@@ -236,6 +258,14 @@ struct Restyle {
     format: Option<Format>,
     #[serde(default, deserialize_with = "given")]
     decimals: Option<Option<u8>>,
+    wrap: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Merge {
+    table: String,
+    range: String,
 }
 
 /// Tells a property set to null from one left out.
@@ -285,6 +315,8 @@ pub fn call(app: &mut App, tool: &str, args: Json, tx: &mut Tx) -> Reply {
         "create_table" => create(app, from(args)?, tx),
         "write_cells" => write(app, from(args)?, tx),
         "format_cells" => format(app, from(args)?, tx),
+        "merge_cells" => join(app, from(args)?, true, tx),
+        "unmerge_cells" => join(app, from(args)?, false, tx),
         "insert_rows_or_columns" => lines(app, from(args)?, false, tx),
         "delete_rows_or_columns" => lines(app, from(args)?, true, tx),
         "sort_rows" => sort(app, from(args)?, tx),
@@ -377,6 +409,9 @@ fn read(app: &App, a: Read) -> Reply {
             "header": sheet.header,
             "used": used(sheet).map(|r| r.to_string()),
         });
+        if !sheet.merges().is_empty() {
+            out["merges"] = json!(sheet.merges().values().map(|m| m.to_string()).collect::<Vec<_>>());
+        }
         let wanted = used(sheet).and_then(|u| {
             let r = asked.unwrap_or(u);
             (r.min.col <= u.max.col && r.min.row <= u.max.row).then(|| {
@@ -548,7 +583,34 @@ fn format(app: &mut App, a: Restyle, tx: &mut Tx) -> Reply {
                     st.decimals = None;
                 }
                 st.decimals = a.decimals.unwrap_or(st.decimals);
+                st.wrap = a.wrap.unwrap_or(st.wrap);
             })
+        }
+    });
+    report(app, &id, None)
+}
+
+fn join(app: &mut App, a: Merge, merge: bool, tx: &mut Tx) -> Reply {
+    let i = find(app, &a.table)?;
+    let sheet = &app.docs[i].sheet;
+    let r = sheet.trim(rect(&a.range)?);
+    if merge {
+        if r.is_single() {
+            return Err("A merged area needs at least two cells.".into());
+        }
+        if sheet.header && r.min.row == 0 && r.max.row > 0 {
+            return Err("Can’t merge across the kept first row. Keep it in view off or merge inside one row.".into());
+        }
+        if u64::from(r.cols()) * u64::from(r.rows()) > FORMAT_LIMIT {
+            return Err(format!("{} is too many cells to merge at once.", a.range.trim()));
+        }
+    }
+    let id = app.docs[i].id.clone();
+    app.change_at(i, tx, |s| {
+        if merge {
+            s.merge(r);
+        } else {
+            s.unmerge(r);
         }
     });
     report(app, &id, None)
