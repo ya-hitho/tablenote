@@ -1247,15 +1247,9 @@ impl App {
 
     /// Where the footer says tables or new tables are kept.
     pub fn place(&self) -> String {
-        let base = match self.link.active.as_deref() {
+        match self.link.active.as_deref() {
             Some(path) => self.folder_label(path),
             None => self.local_place(),
-        };
-        let total = self.link.folders.len() + 1;
-        if total > 1 {
-            format!("{base} ({total} dirs)")
-        } else {
-            base
         }
     }
 
@@ -1279,30 +1273,29 @@ impl App {
     pub fn place_menu(&self) -> PopupMenu {
         let active = self.link.active.as_deref();
         let local = format!("Local Default ({})", self.local_place());
-        let mut menu = PopupMenu::new().item(
-            PopupItem::new("dir:local", local).checked(active.is_none()),
-        );
+        let mut menu = PopupMenu::new()
+            .item(PopupItem::new("heading:local", "Local Directories").enabled(false))
+            .item(PopupItem::new("dir:local", local).checked(active.is_none()));
         for (i, folder) in self.link.folders.iter().enumerate() {
-            let mut label = self.folder_label(&folder.path);
-            if let Some(trouble) = &folder.trouble {
-                label = format!("{label} — {trouble}");
+            if rclone_spec(&folder.path).is_some() {
+                continue;
             }
-            menu = menu.item(
-                PopupItem::new(format!("dir:{i}"), label)
-                    .checked(active == Some(folder.path.as_path())),
-            );
+            menu = menu.item(self.folder_item(i, folder, active));
+        }
+        let remote_folders: Vec<(usize, &Folder)> = (self.link.folders.iter().enumerate())
+            .filter(|(_, folder)| rclone_spec(&folder.path).is_some())
+            .collect();
+        if !remote_folders.is_empty() {
+            menu = menu
+                .separator()
+                .item(PopupItem::new("heading:remote", "Remote Directories").enabled(false));
+            for (i, folder) in remote_folders {
+                menu = menu.item(self.folder_item(i, folder, active));
+            }
         }
         menu = menu
             .separator()
-            .item(PopupItem::new("folder", "Add Directory…"));
-        let remotes = rclone_remotes();
-        if !remotes.is_empty() {
-            let items: Vec<PopupItem> = remotes
-                .into_iter()
-                .map(|remote| PopupItem::new(format!("rclone:{remote}"), remote))
-                .collect();
-            menu = menu.submenu("Add rclone Remote", PopupMenu::new().items(items));
-        }
+            .item(PopupItem::new("folder", "Add Local Directory…"));
         for (name, root) in drives() {
             if self
                 .link
@@ -1317,6 +1310,14 @@ impl App {
                 format!("Add {name}"),
             ));
         }
+        let remotes = rclone_remotes();
+        if !remotes.is_empty() {
+            let items: Vec<PopupItem> = remotes
+                .into_iter()
+                .map(|remote| PopupItem::new(format!("rclone:{remote}"), remote))
+                .collect();
+            menu = menu.submenu("Add Remote Directory", PopupMenu::new().items(items));
+        }
         let active_local = active.is_none_or(|path| rclone_spec(path).is_none());
         if active_local && (active.is_some() || !self.link.folders.is_empty()) {
             menu = menu
@@ -1324,6 +1325,14 @@ impl App {
                 .item(PopupItem::new("show-folder", "Show Folder"));
         }
         menu
+    }
+
+    fn folder_item(&self, i: usize, folder: &Folder, active: Option<&Path>) -> PopupItem {
+        let mut label = self.folder_label(&folder.path);
+        if let Some(trouble) = &folder.trouble {
+            label = format!("{label} — {trouble}");
+        }
+        PopupItem::new(format!("dir:{i}"), label).checked(active == Some(folder.path.as_path()))
     }
 
     pub fn pick_place(&mut self, id: &str, tx: &mut Tx) {
@@ -1334,8 +1343,8 @@ impl App {
             }
             "folder" => {
                 let options = rune::FileDialogOptions {
-                    title: "Add a table directory".into(),
-                    confirm_label: Some("Add Directory".into()),
+                    title: "Add a local table directory".into(),
+                    confirm_label: Some("Add Local Directory".into()),
                     ..Default::default()
                 };
                 tx.open_folder(options, |s: &mut Self, picked, _| {
@@ -1949,6 +1958,64 @@ mod tests {
         std::fs::remove_file(remote.join("books.table")).unwrap();
         a.sync_now();
         assert!(a.doc("books").is_none());
+    }
+
+    #[test]
+    fn directories_are_grouped_and_named_without_a_counter() {
+        let Some(_test) = RcloneTest::new("menu") else {
+            return;
+        };
+        let mut a = Mac::new();
+        let local = PathBuf::from("/tmp/tablenote-menu-local");
+        let remote = settle_on_rclone("test").unwrap();
+        a.app.add_directory(local.clone(), &mut a.tx);
+        a.app.add_directory(remote.clone(), &mut a.tx);
+        assert!(a.app.select_directory(Some(local), &mut a.tx));
+        assert_eq!(a.app.place(), "tablenote-menu-local");
+        assert!(a.app.select_directory(Some(remote.clone()), &mut a.tx));
+        assert_eq!(a.app.place(), "test");
+
+        let menu = a.app.place_menu();
+        let mut order = Vec::new();
+        let mut remote_picker = None;
+        for entry in menu.entries() {
+            match entry {
+                rune::PopupEntry::Item(item) => {
+                    order.push((
+                        item.id().to_string(),
+                        item.title().to_string(),
+                        item.is_enabled(),
+                    ));
+                }
+                rune::PopupEntry::Submenu { title, menu, .. } if title == "Add Remote Directory" => {
+                    remote_picker = Some(
+                        menu.entries()
+                            .iter()
+                            .filter_map(|entry| match entry {
+                                rune::PopupEntry::Item(item) => Some(item.title().to_string()),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                }
+                _ => {}
+            }
+        }
+        let pos = |id: &str| order.iter().position(|(got, _, _)| got == id).unwrap();
+        assert!(pos("heading:local") < pos("dir:local"));
+        assert!(pos("dir:local") < pos("dir:0"));
+        assert!(pos("dir:0") < pos("heading:remote"));
+        assert!(pos("heading:remote") < pos("dir:1"));
+        assert!(!order[pos("heading:local")].2);
+        assert!(!order[pos("heading:remote")].2);
+        assert_eq!(order[pos("heading:local")].1, "Local Directories");
+        assert_eq!(order[pos("heading:remote")].1, "Remote Directories");
+        assert_eq!(order[pos("folder")].1, "Add Local Directory…");
+        assert_eq!(order[pos("dir:1")].1, "test");
+        assert!(order.iter().all(|(_, title, _)| !title.contains("dirs)")));
+        assert!(order.iter().all(|(id, _, _)| id != "Add rclone Remote"));
+        let remotes = remote_picker.expect("Add Remote Directory submenu");
+        assert!(remotes.iter().any(|r| r == "test"));
     }
 
     #[test]

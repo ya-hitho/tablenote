@@ -49,7 +49,7 @@ cargo run -- --snap tablenote.png
 
 ### Remote directories with rclone
 
-tablenote on Linux connects remote directories through [rclone](https://rclone.org). Configure a remote once with `rclone config`, then open the storage menu at the bottom of the sidebar and choose **Add rclone Remote**. Pick the remote from the submenu.
+tablenote on Linux connects remote directories through [rclone](https://rclone.org). Configure a remote once with `rclone config`, then open the storage menu at the bottom of the sidebar and choose **Add Remote Directory**. Pick the remote from the submenu. Local directories use **Add Local Directory…**, and the storage menu lists local and remote directories in separate sections.
 
 tablenote keeps the remote's tables in `Tables` on the remote root, creating it on first use. If the remote root already holds `.table` files, tablenote uses the root instead. The remote's tables sync in the background like any local directory, and table moves, copies and pins work across remotes. `rclone listremotes` shows the remotes that appear in the menu.
 
