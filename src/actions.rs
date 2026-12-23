@@ -627,6 +627,92 @@ impl App {
     }
 }
 
+fn directory_value(target: &Option<std::path::PathBuf>) -> String {
+    match target {
+        None => "local".into(),
+        Some(path) => path.to_string_lossy().into_owned(),
+    }
+}
+
+fn directory_from_token(token: &str) -> Option<Option<std::path::PathBuf>> {
+    if token == "local" {
+        Some(None)
+    } else if token.is_empty() {
+        None
+    } else {
+        Some(Some(std::path::PathBuf::from(token)))
+    }
+}
+
+/// The directories a table can move or copy to, leaving out where it already is.
+fn directory_menu(app: &App, id: &str, prefix: &str) -> PopupMenu {
+    let current = app.doc_dir(id);
+    let mut menu = PopupMenu::new();
+    let mut any = false;
+    for (target, label) in app.directories() {
+        if target == current {
+            continue;
+        }
+        any = true;
+        menu = menu.item(PopupItem::new(
+            format!("{prefix}:{}", directory_value(&target)),
+            label,
+        ));
+    }
+    if !any {
+        menu = menu.item(PopupItem::new(format!("{prefix}:none"), "No Other Directories"));
+    }
+    menu
+}
+
+/// The menu on a table in the list.
+pub fn entry_menu(app: &App, id: &str) -> PopupMenu {
+    PopupMenu::new()
+        .item(PopupItem::new("duplicate", "Duplicate"))
+        .separator()
+        .submenu("Move to Directory", directory_menu(app, id, "move"))
+        .submenu("Copy to Directory", directory_menu(app, id, "copy"))
+        .separator()
+        .item(PopupItem::new("delete", "Delete").destructive(true))
+}
+
+/// Runs an item from a table's menu. Returns whether it took the item.
+pub fn entry_pick(s: &mut App, id: &str, picked: Option<&str>, tx: &mut Tx) -> bool {
+    match picked {
+        Some("duplicate") => {
+            s.duplicate_doc(id, tx);
+            true
+        }
+        Some("delete") => {
+            s.delete_doc(id, tx);
+            true
+        }
+        Some(picked) => {
+            let target = picked
+                .strip_prefix("move:")
+                .map(|token| ("move", directory_from_token(token)))
+                .or_else(|| {
+                    picked
+                        .strip_prefix("copy:")
+                        .map(|token| ("copy", directory_from_token(token)))
+                });
+            match target {
+                Some((way, Some(target))) => {
+                    if way == "move" {
+                        s.move_doc_to(id, target, tx);
+                    } else {
+                        s.copy_doc_to(id, target, tx);
+                    }
+                    true
+                }
+                Some((_, None)) => false,
+                None => false,
+            }
+        }
+        None => false,
+    }
+}
+
 /// Adds `(id, title)` pairs to a menu, with a separator at each empty id.
 fn add(menu: PopupMenu, items: &[(&str, &str)]) -> PopupMenu {
     items.iter().fold(menu, |m, (id, title)| {
@@ -767,6 +853,9 @@ pub fn more_menu(app: &App) -> PopupMenu {
         .item(PopupItem::new("import", "Import CSV…"))
         .item(PopupItem::new("export", "Export CSV…"));
     m.item(PopupItem::new("copy-csv", "Copy Table as CSV"))
+        .separator()
+        .submenu("Move to Directory", directory_menu(app, &app.doc().id, "move"))
+        .submenu("Copy to Directory", directory_menu(app, &app.doc().id, "copy"))
         .separator()
         .item(PopupItem::new("duplicate", "Duplicate Table"))
         .item(PopupItem::new("delete", "Delete Table").destructive(true))

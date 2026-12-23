@@ -86,7 +86,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("File", "Import CSV…", "import", "cmd+o"),
         item!("File", "Export CSV…", "export", "cmd+shift+e"),
         MenuItem::separator().menu("File"),
-        item!("File", "Keep Tables in Folder…", "folder"),
+        item!("File", "Add Directory…", "folder"),
         item!("Format", "Bold", "bold", "cmd+b"),
         item!("Format", "Italic", "italic", "cmd+i"),
         MenuItem::separator().menu("Format"),

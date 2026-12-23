@@ -209,9 +209,48 @@ fn sidebar(app: &App, t: &Theme, kit: &Kit, hair: f32, lights: f32) -> El {
             .map(|g| deleted_entry(app, t, &g.doc, store::KEEP_MS - (now - g.at)))
             .collect()
     } else {
-        (app.listed())
-            .map(|d| entry(app, t, d, d.id == *open, today))
-            .collect()
+        let mut grouped: Option<Vec<El>> = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        if !app.link.folders.is_empty() {
+            let docs: Vec<&Doc> = app.listed().collect();
+            let mut rows = Vec::new();
+            let mut shown = Vec::new();
+            for (dir, label) in app.directories() {
+                let group: Vec<&Doc> = docs
+                    .iter()
+                    .filter(|d| d.dir == dir)
+                    .copied()
+                    .collect();
+                if group.is_empty() {
+                    continue;
+                }
+                let key = match &dir {
+                    Some(path) => format!("dir-heading-{}", path.display()),
+                    None => "dir-heading-local".into(),
+                };
+                rows.push(directory_header(t, &label, &key));
+                for d in group {
+                    shown.push(d.id.as_str());
+                    rows.push(entry(app, t, d, d.id == *open, today));
+                }
+            }
+            let left: Vec<&Doc> = docs
+                .into_iter()
+                .filter(|d| !shown.contains(&d.id.as_str()))
+                .collect();
+            if !left.is_empty() {
+                rows.push(directory_header(t, "Other Directories", "dir-heading-other"));
+                for d in left {
+                    rows.push(entry(app, t, d, d.id == *open, today));
+                }
+            }
+            grouped = Some(rows);
+        }
+        grouped.unwrap_or_else(|| {
+            (app.listed())
+                .map(|d| entry(app, t, d, d.id == *open, today))
+                .collect()
+        })
     };
     let mut list = col()
         .key("list")
@@ -343,13 +382,13 @@ fn update_button(app: &App, t: &Theme) -> Option<El> {
 #[cfg(not(target_arch = "wasm32"))]
 fn storage(app: &App, t: &Theme) -> El {
     let place = app.place();
-    let glyph = if app.link.dir.is_some() {
+    let glyph = if app.link.active.is_some() {
         &icons::CLOUD
     } else {
         &icons::LAPTOP
     };
-    let mut line = footer_button(t, "storage", "Where tables are kept", glyph, place, t.muted);
-    if let Some(trouble) = &app.link.trouble {
+    let mut line = footer_button(t, "storage", "Directories", glyph, place, t.muted);
+    if let Some(trouble) = app.storage_trouble() {
         line = line.help(trouble.clone()).child(
             text(trouble.clone())
                 .font(font(12.0, 400.0))
@@ -366,6 +405,19 @@ fn storage(app: &App, t: &Theme) -> El {
             }
         });
     })
+}
+
+/// A heading above the tables kept in one directory.
+fn directory_header(t: &Theme, label: &str, key: &str) -> El {
+    text(label.to_string())
+        .key(key.to_string())
+        .w_full()
+        .px(10.0)
+        .pt(8.0)
+        .pb(2.0)
+        .font(font(11.5, 600.0))
+        .color(t.muted)
+        .truncate()
 }
 
 /// The fill of the open table's row in the list.
@@ -399,16 +451,11 @@ fn entry(app: &App, t: &Theme, d: &Doc, open: bool, today: f64) -> El {
                 s.select_doc(&id, tx);
             }
         })
-        .on_secondary_press(move |_: &mut App, at: PointerPress, tx: &mut Tx| {
+        .on_secondary_press(move |s: &mut App, at: PointerPress, tx: &mut Tx| {
             let id = menu_id.clone();
-            let menu = PopupMenu::new()
-                .item(PopupItem::new("duplicate", "Duplicate"))
-                .separator()
-                .item(PopupItem::new("delete", "Delete").destructive(true));
-            tx.popup_menu(menu, at, move |s: &mut App, picked, tx| match picked {
-                Some("duplicate") => s.duplicate_doc(&id, tx),
-                Some("delete") => s.delete_doc(&id, tx),
-                _ => {}
+            let menu = actions::entry_menu(s, &id);
+            tx.popup_menu(menu, at, move |s: &mut App, picked, tx| {
+                actions::entry_pick(s, &id, picked, tx);
             });
         })
         .child(text(title).font(font(13.0, 600.0)).color(t.text).truncate())
@@ -892,11 +939,18 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                         |_: &mut App, tx: &mut Tx| open_menu(tx, actions::total_menu(), "total"),
                     ),
                 )
-                .child(
-                    icon_button(t, "more", "More", &icons::MORE, false).on_press(
-                        |s: &mut App, tx: &mut Tx| open_menu(tx, actions::more_menu(s), "more"),
-                    ),
-                )
+                .child(icon_button(t, "more", "More", &icons::MORE, false).on_press(
+                    |s: &mut App, tx: &mut Tx| {
+                        let id = s.doc().id.clone();
+                        tx.popup_menu(actions::more_menu(s), "more", move |s, picked, tx| {
+                            if let Some(picked) = picked
+                                && !actions::entry_pick(s, &id, Some(picked), tx)
+                            {
+                                s.command(picked, tx);
+                            }
+                        });
+                    },
+                ))
                 .child({
                     let (icon, label) = match app.theme {
                         crate::theme::ThemeMode::System => (&icons::CONTRAST, "Theme: System"),

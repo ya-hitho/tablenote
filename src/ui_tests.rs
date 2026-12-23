@@ -1,5 +1,7 @@
 //! The app as a person uses it: real keys and pointer events against a window with no screen.
 
+use std::path::PathBuf;
+
 use rune::prefs::Prefs;
 use rune::{Env, GesturePhase, Key, KeyEvent, Mods, Runtime, WheelEvent};
 
@@ -472,6 +474,69 @@ fn hovering_more_offers_tailwind_colours_that_save_by_name() {
     assert!(saved.contains(r#""fill":"Sky 400""#), "{saved}");
     let back = store::Saved::parse(&saved).unwrap().sheet();
     assert_eq!(back.style(pos("A1")).fill, Some(fill));
+}
+
+#[test]
+fn directories_group_tables_and_menu_moves_or_copies_a_table() {
+    let mut w = Window::open();
+    let one = PathBuf::from("/tmp/tablenote-ui-one");
+    let two = PathBuf::from("/tmp/tablenote-ui-two");
+    w.rt.update(|app, tx| {
+        app.add_directory(one.clone(), tx);
+        app.add_directory(two.clone(), tx);
+        assert!(app.move_doc_to("trip", Some(one.clone()), tx));
+        assert!(app.move_doc_to("budget", Some(two.clone()), tx));
+    });
+    w.frames(3);
+    // Each directory with tables gets its own heading in the list.
+    assert!(w.rt.find("dir-heading-local").is_some());
+    assert!(w.rt.find(&format!("dir-heading-{}", one.display())).is_some());
+    assert!(w.rt.find(&format!("dir-heading-{}", two.display())).is_some());
+    let labels = |w: &Window, key: &str| {
+        w.rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .and_then(|e| e.text)
+            .unwrap()
+    };
+    assert_eq!(labels(&w, "dir-heading-local"), "Local Default");
+    assert_eq!(labels(&w, &format!("dir-heading-{}", one.display())), "tablenote-ui-one");
+    assert_eq!(labels(&w, &format!("dir-heading-{}", two.display())), "tablenote-ui-two");
+
+    // The More menu copies the open table into another directory.
+    w.click("table-trip");
+    w.click("more");
+    w.rt
+        .resolve_popup(Some(&format!("copy:{}", two.display())))
+        .unwrap();
+    w.frames(2);
+    assert_eq!(w.rt.state.docs.len(), 5);
+    assert_eq!(w.rt.state.docs.iter().find(|d| d.id == "trip").unwrap().dir, Some(one.clone()));
+    let copy = w
+        .rt
+        .state
+        .docs
+        .iter()
+        .find(|d| d.id != "trip" && d.dir == Some(two.clone()) && d.title == "Lisbon in April")
+        .unwrap();
+    assert_ne!(copy.id, "trip");
+
+    // Moving the open table to the local default takes it out of its directory.
+    w.click("more");
+    w.rt.resolve_popup(Some("move:local")).unwrap();
+    w.frames(2);
+    assert_eq!(w.rt.state.docs.iter().find(|d| d.id == "trip").unwrap().dir, None);
+    assert_eq!(w.rt.state.docs.len(), 5);
+
+    // Choosing a directory sets where new tables go.
+    w.click("storage");
+    w.rt.resolve_popup(Some("dir:1")).unwrap();
+    w.frames(2);
+    assert_eq!(w.rt.state.link.active, Some(two.clone()));
+    w.click("new");
+    w.frames(2);
+    assert_eq!(w.rt.state.doc().dir, Some(two.clone()));
+    assert_eq!(w.rt.state.doc().title, "");
 }
 
 #[test]

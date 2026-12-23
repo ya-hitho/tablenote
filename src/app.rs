@@ -1,6 +1,7 @@
 //! What the window shows, and the table-level things a person does: open, make, rename, undo.
 
 use std::cell::Cell as StdCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use rune::prefs::Prefs;
@@ -393,11 +394,16 @@ impl App {
     }
 
     pub fn new_doc(&mut self, title: &str, sheet: Sheet, tx: &mut Tx) {
+        let dir = self.active_dir();
+        self.new_doc_in(title, sheet, dir, tx);
+    }
+
+    fn new_doc_in(&mut self, title: &str, sheet: Sheet, dir: Option<PathBuf>, tx: &mut Tx) {
         self.swipe.close();
         self.settle(tx);
         self.search.clear();
         self.showing_deleted = false;
-        self.add_doc(title, sheet);
+        self.add_doc_in(title, sheet, dir);
         self.show(0);
         self.touched(tx);
         tx.scroll_to_instant(grid::SCROLLER, 0.0, 0.0);
@@ -405,23 +411,43 @@ impl App {
         tx.instant();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn active_dir(&self) -> Option<PathBuf> {
+        self.link.active.clone()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn active_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// Puts a new table at the top of the list, leaving the open one on screen.
     pub fn add_doc(&mut self, title: &str, sheet: Sheet) {
+        let dir = self.active_dir();
+        self.add_doc_in(title, sheet, dir);
+    }
+
+    /// Puts a new table in a directory at the top of the list, and returns its id.
+    pub fn add_doc_in(&mut self, title: &str, sheet: Sheet, dir: Option<PathBuf>) -> String {
         let now = now_ms();
         let mut id = now;
         while self.docs.iter().any(|d| d.id == id.to_string()) {
             id += 1;
         }
-        self.docs
-            .insert(0, Doc::new(id.to_string(), title.into(), now, sheet));
+        let id = id.to_string();
+        store::save_dir(&mut self.prefs, &id, dir.as_deref());
+        let mut doc = Doc::new(id.clone(), title.into(), now, sheet);
+        doc.dir = dir;
+        self.docs.insert(0, doc);
         self.open += 1;
+        id
     }
 
     pub fn duplicate_doc(&mut self, id: &str, tx: &mut Tx) {
         self.settle(tx);
         if let Some(d) = self.docs.iter().find(|d| d.id == id) {
-            let (title, sheet) = (format!("{} copy", d.title), d.sheet.clone());
-            self.new_doc(&title, sheet, tx);
+            let (title, sheet, dir) = (format!("{} copy", d.title), d.sheet.clone(), d.dir.clone());
+            self.new_doc_in(&title, sheet, dir, tx);
         }
     }
 
@@ -510,9 +536,9 @@ impl App {
         self.title.text.trim() != self.doc().title
     }
 
-    /// Replaces a table with a version from elsewhere, or adds it.
+    /// Replaces a table with a version from elsewhere, or adds it, in `dir`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn take(&mut self, id: &str, saved: store::Saved) {
+    pub fn take_from(&mut self, id: &str, saved: store::Saved, dir: Option<PathBuf>) {
         let (title, modified) = (saved.title.clone(), saved.modified);
         let sheet = saved.sheet();
         let Some(i) = self.docs.iter().position(|d| d.id == id) else {
@@ -522,7 +548,9 @@ impl App {
                 self.undeletes.retain(|u| u != id);
                 store::save_deleted(&mut self.prefs, &self.deleted);
             }
-            let doc = Doc::new(id.into(), title, modified, sheet);
+            let mut doc = Doc::new(id.into(), title, modified, sheet);
+            doc.dir = dir.clone();
+            store::save_dir(&mut self.prefs, id, dir.as_deref());
             store::save(&mut self.prefs, &doc);
             self.docs.push(doc);
             return;
@@ -532,6 +560,8 @@ impl App {
         }
         let doc = &mut self.docs[i];
         (doc.title, doc.modified) = (title, modified);
+        doc.dir = dir.clone();
+        store::save_dir(&mut self.prefs, id, dir.as_deref());
         doc.undo
             .push((std::mem::replace(&mut doc.sheet, sheet), doc.sel));
         doc.redo.clear();

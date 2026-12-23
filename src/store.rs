@@ -1,11 +1,9 @@
 //! The tables a person keeps, saved as they work: a preferences file natively, `localStorage` in
 //! a browser.
 
+use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::collections::BTreeMap;
 
 use rune::prefs::Prefs;
 use serde::{Deserialize, Serialize};
@@ -17,6 +15,8 @@ use crate::sync::Synced;
 pub struct Doc {
     pub id: String,
     pub title: String,
+    /// The directory the table belongs to, or `None` for the local default.
+    pub dir: Option<PathBuf>,
     /// Milliseconds since 1970, UTC.
     pub modified: i64,
     pub sheet: Sheet,
@@ -47,6 +47,7 @@ impl Doc {
         Self {
             id,
             title,
+            dir: None,
             modified,
             sheet,
             undo: Vec::new(),
@@ -151,7 +152,9 @@ pub fn load(prefs: &Prefs) -> Option<Vec<Doc>> {
     let docs = ids.split_whitespace().filter_map(|id| {
         let saved = Saved::parse(&prefs.get::<String>(&key(id))?)?;
         let (title, modified) = (saved.title.clone(), saved.modified);
-        Some(Doc::new(id.into(), title, modified, saved.sheet()))
+        let mut doc = Doc::new(id.into(), title, modified, saved.sheet());
+        doc.dir = load_dir(prefs, id);
+        Some(doc)
     });
     Some(docs.collect())
 }
@@ -169,31 +172,98 @@ pub fn raw(prefs: &Prefs) -> BTreeMap<String, String> {
         .collect()
 }
 
+fn dir_key(id: &str) -> String {
+    format!("dir.{id}")
+}
+
+/// Where a table belongs, saved apart from the table's own file so other computers keep their
+/// own paths.
+pub fn load_dir(prefs: &Prefs, id: &str) -> Option<PathBuf> {
+    prefs
+        .get::<String>(&dir_key(id))
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+pub fn save_dir(prefs: &mut Prefs, id: &str, dir: Option<&Path>) {
+    match dir {
+        Some(dir) => {
+            prefs
+                .set(&dir_key(id), &dir.to_string_lossy().into_owned())
+                .ok();
+        }
+        None => {
+            prefs.remove(&dir_key(id)).ok();
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 const FOLDER: &str = "folder";
 #[cfg(not(target_arch = "wasm32"))]
 const SYNCED: &str = "synced";
-
-/// The folder tables are kept in step with, and what was last agreed with it.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn load_link(prefs: &Prefs) -> (Option<PathBuf>, Synced) {
-    let synced = prefs.get::<String>(SYNCED);
-    (
-        prefs.get::<String>(FOLDER).map(PathBuf::from),
-        (synced.and_then(|s| serde_json::from_str(&s).ok())).unwrap_or_default(),
-    )
+const DIRECTORIES: &str = "directories";
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Serialize, Deserialize, Default)]
+struct StoredFolders {
+    #[serde(default)]
+    folders: Vec<StoredFolder>,
+    #[serde(default)]
+    active: Option<PathBuf>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_link(prefs: &mut Prefs, dir: Option<&Path>, synced: &Synced) {
-    let Some(dir) = dir else {
-        prefs.remove(FOLDER).ok();
-        prefs.remove(SYNCED).ok();
-        return;
+#[derive(Serialize, Deserialize)]
+struct StoredFolder {
+    path: PathBuf,
+    #[serde(default)]
+    synced: Synced,
+}
+
+/// The folder tables are kept in step with, and what was last agreed with it. The last flag says
+/// this came from the old one-folder setting and its tables should be placed there.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_links(prefs: &Prefs) -> (Vec<(PathBuf, Synced)>, Option<PathBuf>, bool) {
+    if let Some(text) = prefs.get::<String>(DIRECTORIES)
+        && let Ok(saved) = serde_json::from_str::<StoredFolders>(&text)
+    {
+        let folders = saved
+            .folders
+            .into_iter()
+            .map(|f| (f.path, f.synced))
+            .collect();
+        return (folders, saved.active, false);
+    }
+    let synced = prefs.get::<String>(SYNCED);
+    let synced = synced.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    match prefs.get::<String>(FOLDER).map(PathBuf::from) {
+        Some(path) => (vec![(path.clone(), synced)], Some(path), true),
+        None => (Vec::new(), None, false),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_links(prefs: &mut Prefs, folders: &[(PathBuf, Synced)], active: Option<&Path>) {
+    let saved = StoredFolders {
+        folders: folders
+            .iter()
+            .map(|(path, synced)| StoredFolder {
+                path: path.clone(),
+                synced: synced.clone(),
+            })
+            .collect(),
+        active: active.map(Path::to_path_buf),
     };
-    let synced = serde_json::to_string(synced).unwrap_or_default();
-    prefs.set(SYNCED, &synced).ok();
-    prefs.set(FOLDER, &dir.to_string_lossy().into_owned()).ok();
+    prefs
+        .set(
+            DIRECTORIES,
+            &serde_json::to_string(&saved).unwrap_or_default(),
+        )
+        .ok();
+    prefs.remove(FOLDER).ok();
+    prefs.remove(SYNCED).ok();
 }
 
 pub fn save_ids(prefs: &mut Prefs, docs: &[Doc]) -> bool {
@@ -202,6 +272,7 @@ pub fn save_ids(prefs: &mut Prefs, docs: &[Doc]) -> bool {
 }
 
 pub fn remove(prefs: &mut Prefs, id: &str) -> bool {
+    prefs.remove(&dir_key(id)).ok();
     prefs.remove(&key(id)).is_ok()
 }
 
@@ -235,7 +306,8 @@ pub fn load_deleted(prefs: &mut Prefs, now: i64) -> Vec<Deleted> {
         match saved {
             Some(saved) if now - at < KEEP_MS => {
                 let (title, modified) = (saved.title.clone(), saved.modified);
-                let doc = Doc::new(id.into(), title, modified, saved.sheet());
+                let mut doc = Doc::new(id.into(), title, modified, saved.sheet());
+                doc.dir = load_dir(prefs, id);
                 kept.push(Deleted { doc, at });
             }
             _ => drop(remove(prefs, id)),

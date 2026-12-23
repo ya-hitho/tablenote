@@ -1,5 +1,6 @@
-//! Keeps the tables in step with a folder, such as one Dropbox or iCloud Drive carries between
-//! Macs. Each table is one file there.
+//! Keeps each table in step with its directory: the local default, or one of any number of
+//! folders such as Dropbox or iCloud Drive carries between computers. Each table is one file in
+//! the folder it belongs to.
 //!
 //! The app always works from its own copy, so it opens at once and works offline. A thread
 //! compares that copy with the folder and with what the two last agreed on, which tells an edit
@@ -13,8 +14,7 @@ use std::time::{Duration, SystemTime};
 
 use rune::{AppHandle, PopupItem, PopupMenu, Tx};
 
-use crate::app::{App, now_ms};
-use crate::samples;
+use crate::app::App;
 use crate::store::{self, Saved};
 
 const EXT: &str = "table";
@@ -28,20 +28,30 @@ const FLUSH: Duration = Duration::from_secs(2);
 /// What each table held, as a hash, when this Mac and the folder last agreed.
 pub type Synced = BTreeMap<String, u64>;
 
-/// The app's side of the connection.
-#[derive(Default)]
-pub struct Link {
-    pub dir: Option<PathBuf>,
+/// One folder the app keeps some tables in step with.
+pub struct Folder {
+    pub path: PathBuf,
+    pub synced: Synced,
     /// Why the folder can't be used right now.
     pub trouble: Option<String>,
-    synced: Synced,
+}
+
+/// The app's side of the connections. The local default directories are always available as
+/// `None`; these are the folders chosen by the person.
+#[derive(Default)]
+pub struct Link {
+    pub folders: Vec<Folder>,
+    /// Where new tables go, `None` for the local default.
+    pub active: Option<PathBuf>,
+    /// Why a folder could not be added or opened.
+    pub notice: Option<String>,
     worker: Option<Sender<Msg>>,
 }
 
 enum Msg {
-    /// The tables as saved, after any change to them. `None` when there is no folder.
-    Saved(Option<Snapshot>),
-    /// Keep tables in this folder, or a new one inside it.
+    /// The tables as saved, after any change to them: one snapshot per folder.
+    Saved(Vec<Snapshot>),
+    /// Add this folder, or a new one inside it.
     Choose(PathBuf),
     /// Write what can be written now.
     Flush(Sender<()>),
@@ -505,14 +515,15 @@ pub fn start(app: AppHandle<App>) {
 }
 
 fn work(app: &AppHandle<App>, inbox: &Receiver<Msg>) {
-    let mut snap: Option<Snapshot> = None;
-    let mut syncer = Syncer::default();
+    let mut snaps: BTreeMap<PathBuf, Snapshot> = BTreeMap::new();
+    let mut syncers: BTreeMap<PathBuf, Syncer> = BTreeMap::new();
     loop {
         // Without a folder there is nothing to watch, and the thread sleeps.
-        let first = if snap.is_none() {
+        let busy = syncers.values().any(|s| s.again);
+        let first = if snaps.is_empty() {
             inbox.recv().map_err(|_| RecvTimeoutError::Disconnected)
         } else {
-            inbox.recv_timeout(if syncer.again { SETTLE } else { TICK })
+            inbox.recv_timeout(if busy { SETTLE } else { TICK })
         };
         let mut flushed = Vec::new();
         let mut next = match first {
@@ -522,67 +533,105 @@ fn work(app: &AppHandle<App>, inbox: &Receiver<Msg>) {
         };
         while let Some(msg) = next {
             match msg {
-                Msg::Saved(new) => {
-                    let dir = |s: &Option<Snapshot>| s.as_ref().map(|s| s.dir.clone());
-                    if dir(&new) != dir(&snap) {
-                        let synced = new.as_ref().map(|s| s.synced.clone());
-                        syncer = Syncer::new(synced.unwrap_or_default());
+                Msg::Saved(list) => {
+                    let paths: BTreeSet<PathBuf> =
+                        list.iter().map(|snap| snap.dir.clone()).collect();
+                    syncers.retain(|path, _| paths.contains(path));
+                    for snap in &list {
+                        if !syncers.contains_key(&snap.dir) {
+                            syncers.insert(snap.dir.clone(), Syncer::new(snap.synced.clone()));
+                        }
                     }
-                    snap = new;
+                    snaps = list.into_iter().map(|snap| (snap.dir.clone(), snap)).collect();
                 }
                 Msg::Choose(picked) => {
                     let dir = settle_on(&picked);
-                    app.update(move |app, _| match dir {
-                        Ok(dir) => app.keep_in(Some(dir)),
-                        Err(e) => app.link.trouble = Some(explain(&e).into()),
+                    app.update(move |app, tx| match dir {
+                        Ok(dir) => app.add_directory(dir, tx),
+                        Err(e) => {
+                            app.link.notice = Some(explain(&e).into());
+                            tx.instant();
+                        }
                     });
                 }
                 Msg::Flush(done) => flushed.push(done),
             }
             next = inbox.try_recv().ok();
         }
-        let Some(current) = &snap else { continue };
-        let work = syncer.round(current, !flushed.is_empty());
+        if snaps.is_empty() {
+            continue;
+        }
+        let now = !flushed.is_empty();
+        let mut works = Vec::new();
+        for (path, snap) in &snaps {
+            if let Some(syncer) = syncers.get_mut(path)
+                && let Some(work) = syncer.round(snap, now)
+            {
+                works.push((path.clone(), work));
+            }
+        }
         if !flushed.is_empty() {
-            // The app is quitting and waiting. What it has yet to take, it takes next time.
+            // The round wrote what this computer had yet to give each folder, so quitting can
+            // continue. Anything still to take waits for the next run.
             for done in flushed {
                 done.send(()).ok();
             }
             continue;
         }
-        if let Some(work) = work {
+        for (path, work) in works {
             let (send, reply) = channel();
             app.update(move |app, tx| drop(send.send(app.absorb(work, tx))));
             match reply.recv_timeout(Duration::from_secs(10)) {
                 Ok((done, all)) => {
-                    syncer.accepted(&done);
-                    syncer.again |= !all;
+                    if let Some(syncer) = syncers.get_mut(&path) {
+                        syncer.accepted(&done);
+                        syncer.again |= !all;
+                    }
                 }
-                Err(_) => syncer.again = true,
+                Err(_) => {
+                    if let Some(syncer) = syncers.get_mut(&path) {
+                        syncer.again = true;
+                    }
+                }
             }
         }
     }
 }
 
 impl App {
-    /// Tells the worker about the tables as just saved.
+    /// Tells the worker about the tables as just saved, one snapshot per configured folder.
     pub fn tables_saved(&self) {
         if let Some(worker) = &self.link.worker {
-            worker.send(Msg::Saved(self.snapshot())).ok();
+            worker.send(Msg::Saved(self.snapshots())).ok();
         }
     }
 
-    pub fn snapshot(&self) -> Option<Snapshot> {
-        Some(Snapshot {
-            dir: self.link.dir.clone()?,
-            synced: self.link.synced.clone(),
-            tables: store::raw(&self.prefs),
-        })
+    pub fn snapshots(&self) -> Vec<Snapshot> {
+        let raw = store::raw(&self.prefs);
+        self.link
+            .folders
+            .iter()
+            .map(|folder| {
+                let tables = (self.docs.iter())
+                    .filter(|d| d.dir.as_deref() == Some(folder.path.as_path()))
+                    .filter_map(|d| {
+                        Some((d.id.clone(), raw.get(&d.id)?.clone()))
+                    })
+                    .collect();
+                Snapshot {
+                    dir: folder.path.clone(),
+                    synced: folder.synced.clone(),
+                    tables,
+                }
+            })
+            .collect()
     }
 
-    /// Waits, briefly, for edits to reach the folder before quitting.
+    /// Waits, briefly, for edits to reach every folder before quitting.
     pub fn flush(&self) {
-        if let (Some(worker), Some(_)) = (&self.link.worker, &self.link.dir) {
+        if let Some(worker) = &self.link.worker
+            && !self.link.folders.is_empty()
+        {
             let (done, wait) = channel();
             if worker.send(Msg::Flush(done)).is_ok() {
                 wait.recv_timeout(FLUSH).ok();
@@ -590,44 +639,255 @@ impl App {
         }
     }
 
-    /// Keeps tables in step with `dir`, or only on this computer. Files in a folder it leaves
-    /// stay there for other computers that use it.
-    pub fn keep_in(&mut self, dir: Option<PathBuf>) {
-        self.link.trouble = None;
-        if dir == self.link.dir {
-            return;
-        }
-        // Samples nobody has touched give way to whatever the folder has.
-        self.link.synced = samples::all(now_ms())
+    fn persist_links(&mut self) {
+        let folders: Vec<(PathBuf, Synced)> = self
+            .link
+            .folders
             .iter()
-            .filter(|sample| {
-                (self.docs.iter())
-                    .any(|d| d.id == sample.id && hash(&Saved::of(d)) == hash(&Saved::of(sample)))
-            })
-            .map(|d| (d.id.clone(), hash(&Saved::of(d))))
+            .map(|f| (f.path.clone(), f.synced.clone()))
             .collect();
-        self.link.dir = dir;
-        store::save_link(&mut self.prefs, self.link.dir.as_deref(), &self.link.synced);
-        self.tables_saved();
+        store::save_links(&mut self.prefs, &folders, self.link.active.as_deref());
     }
 
     pub fn load_link(&mut self) {
-        (self.link.dir, self.link.synced) = store::load_link(&self.prefs);
+        let (folders, active, legacy) = store::load_links(&self.prefs);
+        let legacy_dir = if legacy {
+            active.clone().or_else(|| folders.first().map(|(path, _)| path.clone()))
+        } else {
+            None
+        };
+        self.link.folders = folders
+            .into_iter()
+            .map(|(path, synced)| Folder {
+                path,
+                synced,
+                trouble: None,
+            })
+            .collect();
+        self.link.active = active.filter(|path| {
+            self.link.folders.iter().any(|folder| folder.path == *path)
+        });
+        if let Some(dir) = legacy_dir {
+            for doc in &mut self.docs {
+                if doc.dir.is_none() {
+                    doc.dir = Some(dir.clone());
+                    store::save_dir(&mut self.prefs, &doc.id, Some(&dir));
+                }
+            }
+            for deleted in &mut self.deleted {
+                if deleted.doc.dir.is_none() {
+                    deleted.doc.dir = Some(dir.clone());
+                    store::save_dir(&mut self.prefs, &deleted.doc.id, Some(&dir));
+                }
+            }
+            if self.link.active.is_none() && !self.link.folders.is_empty() {
+                self.link.active = Some(dir);
+            }
+            self.persist_links();
+        }
     }
 
-    /// Takes in what changed in the folder. Returns what it made of each table, and whether that
+    /// Moves every table into `dir`, adding the folder if needed. This is the old single-folder
+    /// behaviour, kept for callers that used it; the directory commands move one table at a time.
+    #[cfg(test)]
+    pub fn keep_in(&mut self, dir: Option<PathBuf>) {
+        self.link.notice = None;
+        if let Some(dir) = &dir
+            && !self.link.folders.iter().any(|f| f.path == *dir)
+        {
+            let baseline: Synced = crate::samples::all(crate::app::now_ms())
+                .iter()
+                .filter(|sample| {
+                    (self.docs.iter()).any(|d| {
+                        d.id == sample.id && hash(&Saved::of(d)) == hash(&Saved::of(sample))
+                    })
+                })
+                .map(|d| (d.id.clone(), hash(&Saved::of(d))))
+                .collect();
+            self.link.folders.push(Folder {
+                path: dir.clone(),
+                synced: baseline,
+                trouble: None,
+            });
+        }
+        self.link.active = dir.clone();
+        for doc in &mut self.docs {
+            doc.dir = dir.clone();
+            store::save_dir(&mut self.prefs, &doc.id, dir.as_deref());
+        }
+        for deleted in &mut self.deleted {
+            deleted.doc.dir = dir.clone();
+            store::save_dir(&mut self.prefs, &deleted.doc.id, dir.as_deref());
+        }
+        self.persist_links();
+        self.tables_saved();
+    }
+
+    /// Adds a folder to the list, or selects it when it is already there, and makes it where new
+    /// tables go.
+    pub fn add_directory(&mut self, dir: PathBuf, tx: &mut Tx) {
+        self.link.notice = None;
+        if !self.link.folders.iter().any(|f| f.path == dir) {
+            self.link.folders.push(Folder {
+                path: dir.clone(),
+                synced: Synced::new(),
+                trouble: None,
+            });
+        }
+        self.link.active = Some(dir);
+        self.persist_links();
+        self.tables_saved();
+        tx.instant();
+    }
+
+    /// Chooses where new tables go. Tables already in other directories stay there.
+    pub fn select_directory(&mut self, dir: Option<PathBuf>, tx: &mut Tx) -> bool {
+        if let Some(path) = &dir
+            && !self.link.folders.iter().any(|f| f.path == *path)
+        {
+            return false;
+        }
+        self.link.notice = None;
+        if self.link.active != dir {
+            self.link.active = dir;
+            self.persist_links();
+            tx.instant();
+        }
+        true
+    }
+
+    /// The directories a table can move or copy to: the local default, then each configured folder.
+    pub fn directories(&self) -> Vec<(Option<PathBuf>, String)> {
+        let mut out = vec![(None, "Local Default".to_string())];
+        for folder in &self.link.folders {
+            out.push((Some(folder.path.clone()), self.folder_label(&folder.path)));
+        }
+        out
+    }
+
+    fn folder_label(&self, path: &Path) -> String {
+        let base = place(path);
+        let same = self
+            .link
+            .folders
+            .iter()
+            .filter(|f| place(&f.path) == base)
+            .count();
+        if same > 1 {
+            path.display().to_string()
+        } else {
+            base
+        }
+    }
+
+    /// The directory a table belongs to, if it is not in the local default.
+    pub fn doc_dir(&self, id: &str) -> Option<PathBuf> {
+        self.docs.iter().find(|d| d.id == id).and_then(|d| d.dir.clone())
+    }
+
+    fn valid_directory(&self, target: Option<PathBuf>) -> Option<Option<PathBuf>> {
+        match target {
+            None => Some(None),
+            Some(path) => self
+                .link
+                .folders
+                .iter()
+                .any(|f| f.path == path)
+                .then_some(Some(path)),
+        }
+    }
+
+    /// Moves one table to another directory, leaving the table open where it is.
+    pub fn move_doc_to(&mut self, id: &str, target: Option<PathBuf>, tx: &mut Tx) -> bool {
+        self.settle(tx);
+        let Some(target) = self.valid_directory(target) else {
+            return false;
+        };
+        let Some(i) = self.docs.iter().position(|d| d.id == id) else {
+            return false;
+        };
+        if self.docs[i].dir == target {
+            return false;
+        }
+        self.docs[i].dir = target.clone();
+        store::save_dir(&mut self.prefs, id, target.as_deref());
+        self.tables_saved();
+        tx.instant();
+        true
+    }
+
+    /// Copies one table into another directory as a new table, keeping its title and contents.
+    pub fn copy_doc_to(&mut self, id: &str, target: Option<PathBuf>, tx: &mut Tx) -> bool {
+        self.settle(tx);
+        let Some(target) = self.valid_directory(target) else {
+            return false;
+        };
+        let Some((title, sheet, origin)) = self.docs.iter().find(|d| d.id == id).map(|d| {
+            (d.title.clone(), d.sheet.clone(), d.dir.clone())
+        }) else {
+            return false;
+        };
+        if origin == target {
+            return false;
+        }
+        self.add_doc_in(&title, sheet, target);
+        let doc = &self.docs[0];
+        store::save(&mut self.prefs, doc);
+        store::save_ids(&mut self.prefs, &self.docs);
+        self.tables_saved();
+        tx.instant();
+        true
+    }
+
+    /// Takes in what changed in one folder. Returns what it made of each table, and whether that
     /// was everything.
     pub fn absorb(&mut self, work: Work, tx: &mut Tx) -> (Vec<(String, Option<u64>)>, bool) {
-        if self.link.dir.as_ref() != Some(&work.dir) {
+        if !self
+            .link
+            .folders
+            .iter()
+            .any(|f| f.path == work.dir)
+        {
             return (Vec::new(), true);
         }
+        let dir = Some(work.dir.clone());
         let mut done = Vec::new();
         let total = work.changes.len();
         let saved = store::raw(&self.prefs);
         for change in work.changes {
             let id = &change.id;
+            // The same table id can exist in another directory, such as a folder added with
+            // tables from another computer while local samples keep their ids. Keep both: the
+            // folder's table gets a fresh id and the folder's file is renamed to match.
+            if matches!(change.to, To::Take(_))
+                && self.docs.iter().any(|d| d.id == *id && d.dir != dir)
+                && let To::Take(there) = change.to
+            {
+                let hash = hash(&there);
+                let title = there.title.clone();
+                let new_id = self.add_doc_in(&title, there.sheet(), dir.clone());
+                if let Some(copy) = self.docs.iter().find(|d| d.id == new_id) {
+                    store::save(&mut self.prefs, copy);
+                }
+                let from = file(&work.dir, id);
+                let to = file(&work.dir, &new_id);
+                if from.exists() {
+                    if std::fs::rename(&from, &to).is_ok() {
+                        done.push((change.id, None));
+                    } else {
+                        done.push((change.id, Some(hash)));
+                    }
+                } else {
+                    done.push((change.id, Some(hash)));
+                }
+                continue;
+            }
             let busy = self.doc().id == *id && (self.editing.is_some() || self.is_renaming());
-            let stale = self.is_unsaved(id) || saved.get(id) != change.had.as_ref();
+            let wrong_dir = self
+                .docs
+                .iter()
+                .any(|d| d.id == *id && d.dir != dir);
+            let stale = self.is_unsaved(id) || saved.get(id) != change.had.as_ref() || wrong_dir;
             if stale || (busy && matches!(change.to, To::Remove)) {
                 continue;
             }
@@ -640,17 +900,17 @@ impl App {
                 }
                 To::Take(there) => {
                     let hash = hash(&there);
-                    self.take(id, there);
+                    self.take_from(id, there, dir.clone());
                     Some(hash)
                 }
                 To::KeepBoth(there) => {
                     if let Some(d) = self.docs.iter().find(|d| d.id == *id) {
                         let (title, sheet) = (copy_title(&d.title), d.sheet.clone());
-                        self.add_doc(&title, sheet);
+                        self.add_doc_in(&title, sheet, dir.clone());
                         store::save(&mut self.prefs, &self.docs[0]);
                     }
                     let hash = hash(&there);
-                    self.take(id, there);
+                    self.take_from(id, there, dir.clone());
                     Some(hash)
                 }
             };
@@ -663,15 +923,17 @@ impl App {
             store::save_ids(&mut self.prefs, &self.docs);
             tx.instant();
         }
-        self.link.synced = work.synced;
-        for (id, hash) in &done {
-            match hash {
-                Some(h) => self.link.synced.insert(id.clone(), *h),
-                None => self.link.synced.remove(id),
-            };
+        if let Some(folder) = self.link.folders.iter_mut().find(|f| f.path == work.dir) {
+            folder.synced = work.synced;
+            for (id, hash) in &done {
+                match hash {
+                    Some(h) => folder.synced.insert(id.clone(), *h),
+                    None => folder.synced.remove(id),
+                };
+            }
+            folder.trouble = work.trouble;
         }
-        self.link.trouble = work.trouble;
-        store::save_link(&mut self.prefs, self.link.dir.as_deref(), &self.link.synced);
+        self.persist_links();
         self.tables_saved();
         let all = done.len() == total;
         (done, all)
@@ -691,27 +953,71 @@ impl App {
         dir.display().to_string()
     }
 
+    /// Where the footer says tables or new tables are kept.
     pub fn place(&self) -> String {
-        (self.link.dir.as_deref()).map_or_else(|| self.local_place(), place)
+        let base = match self.link.active.as_deref() {
+            Some(path) => self.folder_label(path),
+            None => self.local_place(),
+        };
+        let total = self.link.folders.len() + 1;
+        if total > 1 {
+            format!("{base} ({total} dirs)")
+        } else {
+            base
+        }
+    }
+
+    /// Why the active folder, another folder, or adding a folder had trouble.
+    pub fn storage_trouble(&self) -> Option<String> {
+        if let Some(notice) = &self.link.notice {
+            return Some(notice.clone());
+        }
+        if let Some(active) = self.link.active.as_deref()
+            && let Some(folder) = self.link.folders.iter().find(|f| f.path == active)
+            && let Some(trouble) = &folder.trouble
+        {
+            return Some(trouble.clone());
+        }
+        self.link
+            .folders
+            .iter()
+            .find_map(|folder| folder.trouble.clone())
     }
 
     pub fn place_menu(&self) -> PopupMenu {
-        let here = self.link.dir.as_deref();
-        let within = |root: &Path| here.is_some_and(|dir| dir.starts_with(root));
-        let drives = drives();
+        let active = self.link.active.as_deref();
         let local = format!("Local Default ({})", self.local_place());
-        let mut menu = PopupMenu::new()
-            .item(PopupItem::new("local", local).checked(here.is_none()))
-            .separator();
-        for (name, root) in &drives {
-            let id = format!("drive:{}", root.display());
-            menu = menu.item(PopupItem::new(id, name).checked(within(root)));
+        let mut menu = PopupMenu::new().item(
+            PopupItem::new("dir:local", local).checked(active.is_none()),
+        );
+        for (i, folder) in self.link.folders.iter().enumerate() {
+            let mut label = self.folder_label(&folder.path);
+            if let Some(trouble) = &folder.trouble {
+                label = format!("{label} — {trouble}");
+            }
+            menu = menu.item(
+                PopupItem::new(format!("dir:{i}"), label)
+                    .checked(active == Some(folder.path.as_path())),
+            );
         }
-        if let Some(dir) = here.filter(|_| !drives.iter().any(|(_, root)| within(root))) {
-            menu = menu.item(PopupItem::new("same", place(dir)).checked(true));
+        menu = menu
+            .separator()
+            .item(PopupItem::new("folder", "Add Directory…"));
+        for (name, root) in drives() {
+            if self
+                .link
+                .folders
+                .iter()
+                .any(|folder| folder.path == root || folder.path.starts_with(&root))
+            {
+                continue;
+            }
+            menu = menu.item(PopupItem::new(
+                format!("drive:{}", root.display()),
+                format!("Add {name}"),
+            ));
         }
-        menu = menu.item(PopupItem::new("folder", "Choose Folder…"));
-        if here.is_some() {
+        if active.is_some() || !self.link.folders.is_empty() {
             menu = menu
                 .separator()
                 .item(PopupItem::new("show-folder", "Show Folder"));
@@ -722,11 +1028,13 @@ impl App {
     pub fn pick_place(&mut self, id: &str, tx: &mut Tx) {
         self.settle(tx);
         match id {
-            "local" => self.keep_in(None),
+            "local" | "dir:local" => {
+                self.select_directory(None, tx);
+            }
             "folder" => {
                 let options = rune::FileDialogOptions {
-                    title: "Keep tables in a folder".into(),
-                    confirm_label: Some("Keep Tables Here".into()),
+                    title: "Add a table directory".into(),
+                    confirm_label: Some("Add Directory".into()),
                     ..Default::default()
                 };
                 tx.open_folder(options, |s: &mut Self, picked, _| {
@@ -736,7 +1044,17 @@ impl App {
                 });
             }
             "show-folder" => {
-                if let Some(dir) = &self.link.dir {
+                let dir = self
+                    .link
+                    .active
+                    .clone()
+                    .or_else(|| {
+                        self.prefs
+                            .path()
+                            .and_then(|p| p.parent().map(Path::to_path_buf))
+                    })
+                    .or_else(|| self.link.folders.first().map(|f| f.path.clone()));
+                if let Some(dir) = dir {
                     let opener = if cfg!(target_os = "macos") {
                         "open"
                     } else {
@@ -746,10 +1064,14 @@ impl App {
                 }
             }
             _ => {
-                if let Some(root) = id.strip_prefix("drive:").map(PathBuf::from)
-                    && !(self.link.dir.as_ref()).is_some_and(|dir| dir.starts_with(&root))
+                if let Some(root) = id.strip_prefix("drive:") {
+                    self.choose(PathBuf::from(root));
+                } else if let Some(i) = id
+                    .strip_prefix("dir:")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    && let Some(path) = self.link.folders.get(i).map(|f| f.path.clone())
                 {
-                    self.choose(root);
+                    self.select_directory(Some(path), tx);
                 }
             }
         }
@@ -764,16 +1086,18 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use rune::prefs::Prefs;
 
     use super::*;
     use crate::engine::{Pos, Sheet};
     use crate::store::Doc;
 
-    /// One computer: its app and its worker, run by hand.
+    /// One computer: its app and its workers, run by hand.
     struct Mac {
         app: App,
-        syncer: Syncer,
+        syncers: BTreeMap<PathBuf, Syncer>,
         tx: Tx,
     }
 
@@ -802,7 +1126,7 @@ mod tests {
         fn new() -> Self {
             Self {
                 app: App::with(Prefs::memory()),
-                syncer: Syncer::default(),
+                syncers: BTreeMap::new(),
                 tx: Tx::default(),
             }
         }
@@ -819,17 +1143,36 @@ mod tests {
             self.restart();
         }
 
-        /// Loses everything the worker had in memory.
+        /// Adds another folder to the app without moving any existing table.
+        fn add_dir(&mut self, dir: &Path) {
+            self.app.add_directory(dir.into(), &mut self.tx);
+            self.restart();
+        }
+
+        /// Loses everything the workers had in memory.
         fn restart(&mut self) {
             self.app.load_link();
-            self.syncer = Syncer::new(self.app.link.synced.clone());
+            self.syncers = self
+                .app
+                .link
+                .folders
+                .iter()
+                .map(|f| (f.path.clone(), Syncer::new(f.synced.clone())))
+                .collect();
         }
 
         fn round(&mut self) {
-            let snap = self.app.snapshot().unwrap();
-            if let Some(work) = self.syncer.round(&snap, false) {
-                let (done, _) = self.app.absorb(work, &mut self.tx);
-                self.syncer.accepted(&done);
+            for snap in self.app.snapshots() {
+                let Some(syncer) = self.syncers.get_mut(&snap.dir) else {
+                    continue;
+                };
+                if let Some(work) = syncer.round(&snap, false) {
+                    let dir = work.dir.clone();
+                    let (done, _) = self.app.absorb(work, &mut self.tx);
+                    if let Some(syncer) = self.syncers.get_mut(&dir) {
+                        syncer.accepted(&done);
+                    }
+                }
             }
         }
 
@@ -838,6 +1181,10 @@ mod tests {
             for _ in 0..4 {
                 self.round();
             }
+        }
+
+        fn trouble(&self) -> Option<String> {
+            self.app.storage_trouble()
         }
 
         fn set(&mut self, id: &str, cell: &str) {
@@ -930,12 +1277,12 @@ mod tests {
         a.set("trip", "offline");
         a.sync();
         assert_eq!(a.app.docs.len(), 4);
-        assert_eq!(a.app.link.trouble.as_deref(), Some("Folder not found"));
+        assert_eq!(a.trouble().as_deref(), Some("Folder not found"));
         assert!(!shared.0.exists());
 
         std::fs::rename(&away, &shared.0).unwrap();
         a.sync();
-        assert_eq!(a.app.link.trouble, None);
+        assert_eq!(a.trouble(), None);
         assert_eq!(Mac::joined(&shared).cell("trip"), "offline");
 
         for name in shared.files() {
@@ -988,7 +1335,7 @@ mod tests {
             let copies = (mac.app.docs.iter()).filter(|d| d.title == "Lisbon in April (copy)");
             assert_eq!(copies.count(), 1);
             assert_eq!(mac.app.docs.len(), 5);
-            assert!(mac.app.link.trouble.is_some());
+            assert!(mac.trouble().is_some());
         }
         assert!(std::fs::read_to_string(&books).unwrap().ends_with("Rea"));
         assert!(shared.0.join("notes.json").exists());
@@ -1016,6 +1363,128 @@ mod tests {
         b.sync();
         a.sync();
         assert_eq!(a.cell(&open), "from a");
+    }
+
+    #[test]
+    fn tables_move_and_copy_between_directories() {
+        let one = Shared::new("dirs-one");
+        let two = Shared::new("dirs-two");
+        let mut a = Mac::joined(&one);
+        assert_eq!(one.files().len(), 4);
+        a.add_dir(&two.0);
+        assert_eq!(a.app.link.folders.len(), 2);
+        assert_eq!(a.app.link.active, Some(two.0.clone()));
+        a.sync();
+        assert!(two.files().is_empty());
+
+        // Move trip into the second directory.
+        assert!(a.app.move_doc_to("trip", Some(two.0.clone()), &mut a.tx));
+        assert_eq!(a.app.doc_dir("trip"), Some(two.0.clone()));
+        assert_eq!(a.app.docs.len(), 4);
+        a.sync();
+        assert!(!one.files().contains(&name("trip")));
+        assert!(two.files().contains(&name("trip")));
+        assert_eq!((one.files().len(), two.files().len()), (3, 1));
+
+        // Copy books into the second directory as a separate table there.
+        let books_title = a.doc("books").unwrap().title.clone();
+        assert!(a.app.copy_doc_to("books", Some(two.0.clone()), &mut a.tx));
+        a.sync();
+        assert_eq!(a.app.docs.len(), 5);
+        let copy = a
+            .app
+            .docs
+            .iter()
+            .find(|d| d.id != "books" && d.title == books_title && d.dir == Some(two.0.clone()))
+            .unwrap();
+        assert_eq!(copy.sheet.input(Pos::new(20, 0)), "");
+        let copy_id = copy.id.clone();
+        assert!(two.files().contains(&name(&copy_id)));
+        assert_eq!((one.files().len(), two.files().len()), (3, 2));
+
+        // Moving back into the local default removes the folder's copy and keeps it locally.
+        assert!(a.app.move_doc_to("trip", None, &mut a.tx));
+        a.sync();
+        assert_eq!(a.app.doc_dir("trip"), None);
+        assert!(!two.files().contains(&name("trip")));
+        assert_eq!(a.doc("trip").unwrap().title, "Lisbon in April");
+        assert!(two.files().contains(&name(&copy_id)));
+
+        // Moving to a folder that was never added does nothing.
+        assert!(!a
+            .app
+            .move_doc_to("trip", Some(PathBuf::from("/not/a/dir")), &mut a.tx));
+        assert_eq!(a.app.doc_dir("trip"), None);
+    }
+
+    #[test]
+    fn a_new_mac_adding_a_folder_keeps_its_local_samples_and_takes_the_folder_tables() {
+        let shared = Shared::new("collide");
+        let a = Mac::joined(&shared);
+        assert_eq!(shared.files().len(), 4);
+        let mut b = Mac::new();
+        b.add_dir(&shared.0);
+        b.sync();
+        // The new Mac keeps its four local samples and receives the folder's four tables.
+        assert_eq!(b.app.docs.len(), 8);
+        assert_eq!(
+            b.app
+                .docs
+                .iter()
+                .filter(|d| d.dir == Some(shared.0.clone()))
+                .count(),
+            4
+        );
+        assert_eq!(shared.files().len(), 4);
+        let ids: BTreeSet<&str> = b.app.docs.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids.len(), 8);
+        // Another pass does not duplicate anything.
+        b.sync();
+        assert_eq!(b.app.docs.len(), 8);
+        assert_eq!(shared.files().len(), 4);
+        // The tables keep their contents under their new ids.
+        let trip = b.app.docs.iter().find(|d| d.id == "trip").unwrap();
+        assert_eq!(trip.dir, None);
+        assert_eq!(a.doc("trip").unwrap().title, trip.title);
+    }
+
+    #[test]
+    fn directories_and_assignments_survive_a_restart() {
+        let prefs = tempfile_path("dirs-persist");
+        let one = Shared::new("dirs-one");
+        let two = Shared::new("dirs-two");
+        {
+            let mut app = App::with(Prefs::at(&prefs));
+            let mut tx = Tx::default();
+            app.add_directory(one.0.clone(), &mut tx);
+            app.add_directory(two.0.clone(), &mut tx);
+            assert!(app.move_doc_to("trip", Some(one.0.clone()), &mut tx));
+            assert!(app.move_doc_to("budget", Some(two.0.clone()), &mut tx));
+            assert!(app.copy_doc_to("books", Some(two.0.clone()), &mut tx));
+            assert!(app.select_directory(Some(one.0.clone()), &mut tx));
+            app.save();
+        }
+        let app = App::with(Prefs::at(&prefs));
+        assert_eq!(app.link.folders.len(), 2);
+        assert_eq!(app.link.active, Some(one.0.clone()));
+        assert_eq!(app.doc_dir("trip"), Some(one.0.clone()));
+        assert_eq!(app.doc_dir("budget"), Some(two.0.clone()));
+        assert_eq!(app.doc_dir("books"), None);
+        let copies = app
+            .docs
+            .iter()
+            .filter(|d| d.title == app.docs.iter().find(|x| x.id == "books").unwrap().title)
+            .count();
+        assert_eq!(copies, 2);
+        assert_eq!(app.docs.len(), 5);
+        let _ = std::fs::remove_file(&prefs);
+    }
+
+    fn tempfile_path(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tablenote-prefs-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("prefs.json")
     }
 
     #[test]
