@@ -62,7 +62,7 @@ Every `git push` then runs `local-ci check` from `.githooks/pre-push` at low pri
 
 ### Releases
 
-Every push to `main` builds `dist/tablenote-linux-x86_64.tar.gz` in GitHub Actions and publishes it as a GitHub Release after the tests for that commit pass. The first release is `v0.2.0`; each later push increments the patch, `v0.2.1`, `v0.2.2`, and so on. `.lazygit.post-push.sh` mirrors `main` to GitHub when a push lands on Gitea.
+Every push to `main` builds `dist/tablenote-linux-x86_64.tar.gz` in GitHub Actions and publishes it as a GitHub Release after the tests for that commit pass. The first release is `v0.2.0`; each later push increments the patch, `v0.2.1`, `v0.2.2`, and so on. A manual run or rerun for the same commit republishes its existing version instead of making another. `.lazygit.post-push.sh` mirrors `main` to GitHub when a push lands on Gitea.
 
 Builds keep resource use low: Cargo runs at most four jobs, dev builds carry no debug info, and clang with lld links the large binaries. Rune's dependencies are optimized once in release; this crate itself uses optimization level 0 in release so a one-file rebuild takes about 7 seconds here instead of over 30.
 
