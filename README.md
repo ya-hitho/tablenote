@@ -110,7 +110,7 @@ Then ask for something like "Make a table comparing these three quotes". tableno
 - [Anomaly](https://github.com/anomalyco) made [Rune](https://github.com/anomalyco/rune), the native UI framework tablenote is built with.
 - [Tailwind CSS](https://tailwindcss.com) provides the default colour palette used for cell colours.
 - [calamine](https://github.com/tafia/calamine) reads spreadsheet workbooks in Rust.
-- tablenote also uses [Rust](https://www.rust-lang.org), [serde](https://serde.rs), [rclone](https://rclone.org), [Nuxt](https://nuxt.com), [Vue.js](https://vuejs.org) and [vgpu](https://www.npmjs.com/package/vgpu).
+- tablenote also uses [Rust](https://www.rust-lang.org), [serde](https://serde.rs) and [rclone](https://rclone.org).
 
 ## AI development disclaimer
 

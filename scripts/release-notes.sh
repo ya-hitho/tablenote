@@ -1,6 +1,6 @@
 #!/bin/bash
 # Prints the release notes for a tag: what changed in the app since the previous tag, taken from the
-# commit subjects. Commits that only touch the website, README, or CI, and the version bumps, are left out.
+# commit subjects. Commits that only touch documentation or CI, and the version bumps, are left out.
 #
 #   scripts/release-notes.sh v0.1.2 [target-commit]
 #
