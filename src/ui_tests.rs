@@ -333,6 +333,45 @@ fn bold_gridlines_toggle_saves_with_the_table_and_undoes() {
 }
 
 #[test]
+fn bold_and_unbold_gridlines_for_selected_cells_from_the_context_menu() {
+    let mut w = Window::blank();
+    w.keys("A\tB\tC\n1\t2\t3\n");
+    w.drag(w.at("A1"), w.at("B2"));
+    let open = |w: &mut Window, id: &str| {
+        let (x, y) = w.at("A1");
+        w.rt.pointer_move(x, y);
+        w.rt.secondary_down(x, y);
+        w.rt.secondary_up(x, y);
+        w.frames(2);
+        if rune::popup_menu_supported() {
+            w.rt.resolve_popup(Some(id)).unwrap();
+        } else {
+            w.click(&format!("menu-item-{id}"));
+        }
+        w.frames(2);
+    };
+    let bold = |w: &Window, name: &str| w.rt.state.sheet().style(pos(name)).bold_grid;
+    open(&mut w, "bold-grid");
+    assert!(["A1", "A2", "B1", "B2"].iter().all(|p| bold(&w, p)));
+    assert!(!bold(&w, "C1"));
+    let saved = store::Saved::of(w.rt.state.doc()).json();
+    let back = store::Saved::parse(&saved).unwrap().sheet();
+    assert!(["A1", "A2", "B1", "B2"].iter().all(|p| back.style(pos(p)).bold_grid));
+    assert!(!back.style(pos("C1")).bold_grid);
+
+    w.drag(w.at("A1"), w.at("B1"));
+    open(&mut w, "unbold-grid");
+    assert!(!bold(&w, "A1") && !bold(&w, "B1"));
+    assert!(bold(&w, "A2") && bold(&w, "B2"));
+
+    // The table-wide toolbar toggle remains independent of cell borders.
+    assert!(!w.rt.state.sheet().bold_grid);
+    w.click("gridlines");
+    assert!(w.rt.state.sheet().bold_grid);
+    assert!(bold(&w, "A2"));
+}
+
+#[test]
 fn merging_cells_keeps_the_corner_and_selects_the_whole_area() {
     let mut w = Window::blank();
     w.keys("A\tB\tC\n1\t2\t3\n");
@@ -1951,6 +1990,13 @@ mod agent {
             json!({"table": id, "range": "A1:C1", "wrap": true}),
         )
         .unwrap();
+        w.agent(
+            "format_cells",
+            json!({"table": id, "range": "B1:C1", "bold_grid": true}),
+        )
+        .unwrap();
+        assert!(w.rt.state.sheet().style(pos("B1")).bold_grid);
+        assert!(!w.rt.state.sheet().style(pos("A1")).bold_grid);
         w.agent("merge_cells", json!({"table": id, "range": "A1:B1"}))
             .unwrap();
         let sheet = w.rt.state.sheet();
@@ -1968,11 +2014,19 @@ mod agent {
             .sheet();
         assert_eq!(back.merges().len(), 1);
         assert!(back.style(pos("A1")).wrap);
+        assert!(back.style(pos("C1")).bold_grid);
 
         w.agent("unmerge_cells", json!({"table": id, "range": "A1:B1"}))
             .unwrap();
         assert!(w.rt.state.sheet().merges().is_empty());
         assert_eq!(w.input("A1"), "A");
+        w.agent(
+            "format_cells",
+            json!({"table": id, "range": "B1:C1", "bold_grid": false}),
+        )
+        .unwrap();
+        assert!(!w.rt.state.sheet().style(pos("B1")).bold_grid);
+        assert!(!w.rt.state.sheet().style(pos("C1")).bold_grid);
         let error = w
             .agent("merge_cells", json!({"table": id, "range": "C1"}))
             .unwrap_err();

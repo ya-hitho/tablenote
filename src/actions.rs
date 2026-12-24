@@ -235,6 +235,8 @@ impl App {
                 let on = !self.sheet().bold_grid;
                 self.change(tx, move |s| s.bold_grid = on);
             }
+            "bold-grid" => self.restyle(tx, |st| st.bold_grid = true),
+            "unbold-grid" => self.restyle(tx, |st| st.bold_grid = false),
             "merge" => self.toggle_merge(tx),
             "unmerge" => {
                 let r = self.sheet().trim(self.sel().rect());
@@ -905,6 +907,8 @@ fn cell_menu_with(app: &App, freeze: bool) -> PopupMenu {
     let m = add_sorts(m, app);
     let m = add(m, &[("", "")])
         .item(PopupItem::new("wrap", "Wrap Text").checked(app.style().wrap))
+        .item(PopupItem::new("bold-grid", "Bold Gridlines").checked(app.style().bold_grid))
+        .item(PopupItem::new("unbold-grid", "Unbold Gridlines"))
         .item(PopupItem::new("merge", merge_label(app)));
     let m = if freeze {
         let sheet = app.sheet();

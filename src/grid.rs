@@ -797,9 +797,17 @@ fn meets(layer: Layer, r: Rect) -> bool {
 /// Fills, text, ruling, selection and editor for one pane of cells. The four panes are the
 /// frozen corner, frozen rows, frozen columns and the scrolling body; when nothing is frozen
 /// only the top strip and the body draw.
+fn bold_grid_hair(hair: f32) -> f32 {
+    hair * 2.0
+}
+
+fn bold_grid_ink(t: &Theme) -> Color {
+    Color::srgb(if t.dark { 0xFFFFFF } else { 0x000000 })
+}
+
 fn grid_hair(app: &App, hair: f32) -> f32 {
     if app.sheet().bold_grid {
-        hair * 2.0
+        bold_grid_hair(hair)
     } else {
         hair
     }
@@ -807,7 +815,7 @@ fn grid_hair(app: &App, hair: f32) -> f32 {
 
 fn grid_line(app: &App, t: &Theme) -> Color {
     if app.sheet().bold_grid {
-        Color::srgb(if t.dark { 0xFFFFFF } else { 0x000000 })
+        bold_grid_ink(t)
     } else {
         t.line
     }
@@ -827,6 +835,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     let line = grid_hair(app, hair);
     let ink = grid_line(app, t);
     let mut out = Vec::new();
+    let mut borders = Vec::new();
 
     for row in layer.rows.0..layer.rows.1 {
         out.push(
@@ -862,6 +871,16 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
                         .fill(t.fill(tint)),
                 );
             }
+            if cell.style.bold_grid {
+                let edge = bold_grid_hair(hair);
+                let left = if p.col == 0 { x } else { x - edge };
+                let top = if p.row == 0 { y } else { y - edge };
+                borders.push(
+                    el().absolute(left, top)
+                        .size(x + w - left, y + h - top)
+                        .border(edge, bold_grid_ink(t)),
+                );
+            }
             if !cell.input.is_empty() && editing != Some(*p) {
                 texts.extend(cell_text(app, t, *p, x, y, w, h));
             }
@@ -882,11 +901,26 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
             let mh = layer.y(app, m.max.row + 1) - my;
             let style = sheet.style(m.min);
             let bg = style.fill.map_or(t.bg, |tint| t.fill(tint));
+            let (edge, edge_ink) = if style.bold_grid {
+                (bold_grid_hair(hair), bold_grid_ink(t))
+            } else {
+                (line, ink)
+            };
+            let left = if style.bold_grid && m.min.col == 0 {
+                mx
+            } else {
+                mx - edge
+            };
+            let top = if style.bold_grid && m.min.row == 0 {
+                my
+            } else {
+                my - edge
+            };
             out.push(
-                el().absolute(mx - line, my - line)
-                    .size(mw + line, mh + line)
+                el().absolute(left, top)
+                    .size(mx + mw - left, my + mh - top)
                     .fill(bg)
-                    .border(line, ink),
+                    .border(edge, edge_ink),
             );
             if owns_text
                 && let Some(cell) = sheet.cell(m.min)
@@ -898,6 +932,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
         }
         texts.extend(merged_texts);
     }
+    out.extend(borders);
     // Long text entered left of the view still runs into it. A scrolling pane ignores cells
     // tucked under the frozen columns.
     let pane_start = if cols_frozen { 0 } else { fc };

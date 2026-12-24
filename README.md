@@ -8,7 +8,7 @@ tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](h
 - The window title follows the name of the open table.
 - Over 100 of the functions you already know, from `SUM` and `IF` to `XLOOKUP`.
 - Wrap text inside cells, with rows growing to fit their wrapped lines. Resizing a column refits wrapped rows.
-- A toolbar button toggles thicker high-contrast table grid lines: pure black on light themes and pure white on dark themes. The setting stays with the table when saved, moved, copied, or synced.
+- A toolbar button toggles thicker high-contrast table grid lines: pure black on light themes and pure white on dark themes. The setting stays with the table when saved, moved, copied, or synced. **Bold Gridlines** and **Unbold Gridlines** in a cell's context menu apply the same bold lines to every edge of the selected cells, including edges shared inside the selection, and save with the cell formatting.
 - Merge cells into one area and split them again. The merged area keeps the top-left cell's value and style.
 - Freeze panes. Keep rows at the top and columns at the left in view while the rest scrolls. Freeze at the selected cell, through a row or column header, or with Freeze Top Row and Freeze First Column. Frozen rows stay out of sorting and repeat on every PDF page in tall exports.
 - Column widths and row heights resize by dragging their header edge, including every selected column or row at once. Double-click a column edge to fit its contents or a row edge to reset its height.

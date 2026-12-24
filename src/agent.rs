@@ -136,6 +136,7 @@ pub fn tools() -> Vec<Json> {
                 "date_style": {"enum": ["Short", "Medium", "Long", "Iso", "DayMonthYear", "MonthYear"], "description": "How a date is written. Implies format Date unless format is given."},
                 "decimals": {"type": ["integer", "null"], "minimum": 0, "maximum": 10},
                 "wrap": {"type": "boolean", "description": "Wrap text inside the cell. Default: unchanged."},
+                "bold_grid": {"type": "boolean", "description": "Draw bold grid lines on all edges of the cell. Default: unchanged."},
             }),
         ),
         tool(
@@ -291,6 +292,7 @@ struct Restyle {
     #[serde(default, deserialize_with = "given")]
     decimals: Option<Option<u8>>,
     wrap: Option<bool>,
+    bold_grid: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -697,6 +699,7 @@ fn format(app: &mut App, a: Restyle, tx: &mut Tx) -> Reply {
                 }
                 st.decimals = a.decimals.unwrap_or(st.decimals);
                 st.wrap = a.wrap.unwrap_or(st.wrap);
+                st.bold_grid = a.bold_grid.unwrap_or(st.bold_grid);
             })
         }
     });

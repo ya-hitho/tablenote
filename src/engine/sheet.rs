@@ -133,6 +133,8 @@ pub struct Style {
     pub date_style: DateStyle,
     #[serde(skip_serializing_if = "is_default")]
     pub wrap: bool,
+    #[serde(skip_serializing_if = "is_default")]
+    pub bold_grid: bool,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
