@@ -604,7 +604,16 @@ impl App {
             title: "Import Spreadsheet".into(),
             filters: vec![(
                 "Spreadsheets".into(),
-                vec!["xlsx".into(), "csv".into(), "tsv".into(), "txt".into()],
+                vec![
+                    "xlsx".into(),
+                    "xlsm".into(),
+                    "xlsb".into(),
+                    "xls".into(),
+                    "ods".into(),
+                    "csv".into(),
+                    "tsv".into(),
+                    "txt".into(),
+                ],
             )],
             ..Default::default()
         };
@@ -620,7 +629,7 @@ impl App {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn import_path(&mut self, path: &std::path::Path, tx: &mut Tx) -> Result<(), String> {
-        if crate::excel::is_xlsx(path) {
+        if crate::excel::is_spreadsheet(path) {
             let book = crate::excel::read(path)?;
             let warning = book.warning();
             book.insert(self, tx);
@@ -639,7 +648,11 @@ impl App {
         let sep = match ext.as_str() {
             "csv" => ',',
             "tsv" | "txt" => '\t',
-            _ => return Err("Supported files: XLSX, CSV, TSV and TXT.".into()),
+            _ => {
+                return Err(
+                    "Supported files: XLSX, XLSM, XLSB, XLS, ODS, CSV, TSV and TXT.".into(),
+                );
+            }
         };
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let text = String::from_utf8_lossy(&bytes);

@@ -37,7 +37,7 @@ pub fn instructions() -> String {
          inside its cell; there are no charts or formulas that read other tables. Use \
          merge_cells and unmerge_cells for merged areas, and format_cells with wrap for wrapped \
          text. export_pdf opens the save dialog for the person to choose where to save a PDF. \
-         import_xlsx adds a new table for every worksheet of an Excel workbook. Functions: {}.",
+         import_xlsx adds a new table for every worksheet of a spreadsheet workbook. Functions: {}.",
         names.join(", ")
     )
 }
@@ -227,12 +227,13 @@ pub fn tools() -> Vec<Json> {
         ),
         tool(
             "import_xlsx",
-            "Import every worksheet from an absolute local .xlsx path into new tables. Returns \
-             table IDs in sheet order and any formula warnings.",
+            "Import every worksheet from an absolute local spreadsheet path (.xlsx, .xlsm, \
+             .xlsb, .xls or .ods) into new tables. Returns table IDs in sheet order and any \
+             formula warnings.",
             false,
             &["path"],
             json!({
-                "path": {"type": "string", "description": "Absolute path to a local .xlsx file."},
+                "path": {"type": "string", "description": "Absolute path to a local .xlsx, .xlsm, .xlsb, .xls or .ods file."},
             }),
         ),
     ]
@@ -412,8 +413,10 @@ fn from<T: DeserializeOwned>(args: Json) -> Result<T, String> {
 
 fn import_xlsx(app: &mut App, a: ImportXlsx, tx: &mut Tx) -> Reply {
     let path = std::path::PathBuf::from(a.path);
-    if !path.is_absolute() || !crate::excel::is_xlsx(&path) {
-        return Err("An absolute .xlsx path is required.".into());
+    if !path.is_absolute() || !crate::excel::is_spreadsheet(&path) {
+        return Err(
+            "An absolute spreadsheet path (.xlsx, .xlsm, .xlsb, .xls or .ods) is required.".into(),
+        );
     }
     not_typing(app, app.open)?;
     let book = crate::excel::read(&path)?;

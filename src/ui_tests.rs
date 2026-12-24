@@ -1468,7 +1468,7 @@ fn export_pdf_asks_for_a_path_and_writes_the_pdf() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn import_spreadsheet_dialog_accepts_xlsx_and_csv() {
+fn import_spreadsheet_dialog_accepts_workbook_formats_and_csv() {
     let mut w = Window::blank();
     let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/workbook.xlsx");
     let before = w.rt.state.docs.len();
@@ -1483,7 +1483,16 @@ fn import_spreadsheet_dialog_accepts_xlsx_and_csv() {
         options.filters,
         vec![(
             "Spreadsheets".into(),
-            vec!["xlsx".into(), "csv".into(), "tsv".into(), "txt".into()]
+            vec![
+                "xlsx".into(),
+                "xlsm".into(),
+                "xlsb".into(),
+                "xls".into(),
+                "ods".into(),
+                "csv".into(),
+                "tsv".into(),
+                "txt".into(),
+            ]
         )]
     );
     w.rt.resolve_file_dialog(Some(src)).unwrap();
@@ -1507,6 +1516,19 @@ fn import_spreadsheet_dialog_accepts_xlsx_and_csv() {
     assert_eq!(w.rt.state.docs.len(), before + 5);
     assert_eq!(w.rt.state.doc().title, "budget");
     assert_eq!((w.input("A1"), w.input("B2")), ("Item", "12000"));
+    assert!(w.rt.state.sheet().header);
+
+    let ods = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/workbook.ods");
+    w.rt.update(|app, tx| {
+        app.command("import", tx);
+    });
+    w.frames(2);
+    w.rt.resolve_file_dialog(Some(ods)).unwrap();
+    w.frames(4);
+    assert_eq!(w.rt.state.docs.len(), before + 9);
+    assert_eq!(w.rt.state.doc().title, "Orçamento");
+    assert_eq!(w.input("B3"), "=SUM(B2:B2)*2");
+    assert_eq!(w.shown("B3"), "9");
     assert!(w.rt.state.sheet().header);
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -1870,18 +1892,41 @@ mod agent {
     }
 
     #[test]
+    fn an_agent_imports_ods_and_xls_workbooks() {
+        let mut w = Window::blank();
+        let before = w.rt.state.docs.len();
+        for (i, file) in ["workbook.ods", "workbook.xls"].into_iter().enumerate() {
+            let src =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(file);
+            let imported = w.agent("import_xlsx", json!({"path": src})).unwrap();
+            assert!(
+                imported["warning"]
+                    .as_str()
+                    .unwrap()
+                    .contains("replaced")
+            );
+            let ids = imported["tables"].as_array().unwrap();
+            assert_eq!(ids.len(), 4, "{file}");
+            assert_eq!(w.rt.state.docs.len(), before + 4 * (i + 1), "{file}");
+            assert_eq!(w.rt.state.doc().title, "Orçamento", "{file}");
+            assert_eq!(w.input("B3"), "=SUM(B2:B2)*2", "{file}");
+            assert_eq!(w.shown("B3"), "9", "{file}");
+        }
+    }
+
+    #[test]
     fn failed_workbook_import_adds_no_tables() {
         let mut w = Window::blank();
         let before = w.rt.state.docs.len();
         assert!(
             w.agent("import_xlsx", json!({"path": "relative.xlsx"}))
                 .unwrap_err()
-                .contains("absolute .xlsx")
+                .contains("absolute spreadsheet")
         );
         assert!(
             w.agent("import_xlsx", json!({"path": "/tmp/not-a-workbook.csv"}))
                 .unwrap_err()
-                .contains("absolute .xlsx")
+                .contains("absolute spreadsheet")
         );
         let dir = std::env::temp_dir().join(format!("tablenote-xlsx-bad-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
