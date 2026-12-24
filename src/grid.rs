@@ -366,7 +366,8 @@ pub fn reveal(app: &mut App, p: Pos, tx: &mut Tx) {
     let x = if p.col < sheet.frozen_cols {
         sx
     } else {
-        let x0 = col_x(app, p.col);
+        // Scrolling columns start after the frozen ones, which stay over the viewport's left edge.
+        let x0 = col_x(app, p.col) - fw;
         nudge(
             sx,
             x0,

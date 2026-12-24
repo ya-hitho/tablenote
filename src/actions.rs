@@ -34,7 +34,7 @@ impl App {
         }
         self.select(active, to);
         self.tab_from = None;
-        grid::reveal(self, active, tx);
+        grid::reveal(self, if extend { to } else { active }, tx);
     }
 
     /// Jumps to the end of the run of filled cells, as Command-arrow does.

@@ -1071,6 +1071,64 @@ fn selected_columns_sort_by_any_one_of_them() {
 }
 
 #[test]
+fn shift_arrows_scroll_to_keep_the_far_selection_edge_in_view() {
+    let mut w = Window::blank();
+    for _ in 0..40 {
+        w.press(Key::Down, Mods { shift: true, ..Mods::NONE });
+    }
+    w.frames(2);
+    let far = w.rt.state.sel().far;
+    assert_eq!(far, Pos::new(0, 40));
+    assert!(w.rt.state.scroll.get()[1] > 0.0);
+    let (_, y) = crate::grid::cell_center(&w.rt.state, far);
+    let [_, vy, _, h] = w.rt.state.viewport;
+    assert!(
+        y > vy + 24.0 && y < vy + h,
+        "far row at {y} outside {vy}..{}",
+        vy + h
+    );
+
+    for _ in 0..20 {
+        w.press(Key::Right, Mods { shift: true, ..Mods::NONE });
+    }
+    w.frames(2);
+    let far = w.rt.state.sel().far;
+    assert_eq!(far.col, 20);
+    assert!(w.rt.state.scroll.get()[0] > 0.0);
+    let (x, y) = crate::grid::cell_center(&w.rt.state, far);
+    let [vx, _, vw, vh] = w.rt.state.viewport;
+    assert!(
+        x > vx && x < vx + vw && y > vy + 24.0 && y < vy + vh,
+        "far cell at ({x}, {y}) outside {vx}..{} x {vy}..{}",
+        vx + vw,
+        vy + vh
+    );
+}
+
+#[test]
+fn arrow_keys_keep_cells_out_from_under_frozen_columns() {
+    let mut w = Window::blank();
+    w.click_cell("A1");
+    w.rt.update(|app, tx| app.change(tx, |s| s.set_freeze(0, 1)));
+    w.frames(2);
+    for _ in 0..30 {
+        w.press(Key::Right, Mods::NONE);
+    }
+    assert!(w.rt.state.scroll.get()[0] > 0.0);
+    let frozen_w = w.rt.state.sheet().width(0);
+    for _ in 0..30 {
+        w.press(Key::Left, Mods::NONE);
+        let p = w.rt.state.sel().active;
+        if p.col >= 1 {
+            let (x, _) = crate::grid::cell_center(&w.rt.state, p);
+            let [vx, ..] = w.rt.state.viewport;
+            let left = vx + crate::grid::GUTTER + frozen_w;
+            assert!(x > left, "cell {p} at {x} is under frozen columns ending at {left}");
+        }
+    }
+}
+
+#[test]
 fn a_far_cell_is_scrolled_to_and_drawn() {
     let mut w = Window::blank();
     for _ in 0..3 {
