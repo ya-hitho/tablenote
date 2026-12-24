@@ -519,19 +519,55 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
     }
 }
 
-/// Keeps scrolling while a drag is held past the grid's edge.
+/// How close to the grid's edge the pointer must be for a drag to scroll it.
+const DRAG_EDGE: f32 = 24.0;
+
+/// Keeps scrolling while a drag is held near or past the grid's edge.
 fn follow(app: &mut App, d: &Drag, p: Pos, tx: &mut Tx) {
     let [x, y, w, h] = app.viewport;
     let [px, py] = d.window;
-    let outside =
-        px < x + gutter(app) || px > x + w || py < y + strip_height(app) || py > y + h;
+    let sheet = app.sheet();
+    let left = x + gutter(app) + col_x(app, sheet.frozen_cols);
+    let top = y + strip_height(app);
+    let mut dx = if px < left + DRAG_EDGE {
+        -1
+    } else if px > x + w - DRAG_EDGE {
+        1
+    } else {
+        0
+    };
+    let mut dy = if py < top + DRAG_EDGE {
+        -1
+    } else if py > y + h - DRAG_EDGE {
+        1
+    } else {
+        0
+    };
+    match app.hold {
+        Some(Hold::Columns) => dy = 0,
+        Some(Hold::Rows) => dx = 0,
+        _ => {}
+    }
+    if dx == 0 && dy == 0 {
+        return;
+    }
     let to = match app.hold {
         Some(Hold::Columns) => Pos::new(p.col, visible(app).rows.0),
         Some(Hold::Rows) => Pos::new(visible(app).cols.0, p.row),
         _ => p,
     };
-    if outside {
-        reveal(app, to, tx);
+    let before = app.scroll.get();
+    reveal(app, to, tx);
+    if app.scroll.get() == before {
+        // The cell at the edge is already fully shown; move one cell toward the edge.
+        let sheet = app.sheet();
+        let next = step(sheet, to, (dx, dy));
+        if next == to {
+            return;
+        }
+        reveal(app, next, tx);
+    }
+    if app.scroll.get() != before {
         tx.drag_repeat_after(std::time::Duration::from_millis(40));
     }
 }

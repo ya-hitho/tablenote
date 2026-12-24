@@ -1071,6 +1071,37 @@ fn selected_columns_sort_by_any_one_of_them() {
 }
 
 #[test]
+fn dragging_to_the_grid_edge_keeps_scrolling_and_extending_the_selection() {
+    let mut w = Window::blank();
+    let start = w.at("A1");
+    w.rt.pointer_move(start.0, start.1);
+    w.rt.pointer_down(start.0, start.1);
+    w.frames(1);
+    let [vx, vy, vw, vh] = w.rt.state.viewport;
+    let edge = (vx + vw - 1.0, vy + vh - 1.0);
+    w.rt.pointer_move(edge.0, edge.1);
+    w.frames(2);
+    let first = (
+        w.rt.state.sel().far,
+        w.rt.state.scroll.get(),
+    );
+    w.frames(12);
+    let far = w.rt.state.sel().far;
+    let scroll = w.rt.state.scroll.get();
+    assert!(
+        far.col > first.0.col && far.row > first.0.row,
+        "selection stayed at {far}, first {first:?}"
+    );
+    assert!(
+        scroll[0] > first.1[0] && scroll[1] > first.1[1],
+        "scroll stayed at {scroll:?}, first {:?}",
+        first.1
+    );
+    w.rt.pointer_up(edge.0, edge.1);
+    w.frames(1);
+}
+
+#[test]
 fn shift_arrows_scroll_to_keep_the_far_selection_edge_in_view() {
     let mut w = Window::blank();
     for _ in 0..40 {
