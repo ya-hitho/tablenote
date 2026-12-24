@@ -268,6 +268,8 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             "export" => self.export(tx),
             #[cfg(not(target_arch = "wasm32"))]
+            "export-pdf" => self.export_pdf(tx),
+            #[cfg(not(target_arch = "wasm32"))]
             "folder" => self.pick_place(id, tx),
             "duplicate" => {
                 let id = self.doc().id.clone();
@@ -652,6 +654,17 @@ impl App {
             }
         });
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn export_pdf(&mut self, tx: &mut Tx) {
+        let sheet = self.sheet().clone();
+        let title = self.doc().title.clone();
+        crate::pdf::export_dialog(tx, sheet, title, |tx, result| {
+            if let Err(e) = result {
+                tx.announce(e, rune::LiveRegion::Assertive);
+            }
+        });
+    }
 }
 
 fn directory_value(target: &Option<std::path::PathBuf>) -> String {
@@ -909,7 +922,8 @@ pub fn more_menu(app: &App) -> PopupMenu {
     #[cfg(not(target_arch = "wasm32"))]
     let m = m
         .item(PopupItem::new("import", "Import CSV…"))
-        .item(PopupItem::new("export", "Export CSV…"));
+        .item(PopupItem::new("export", "Export CSV…"))
+        .item(PopupItem::new("export-pdf", "Export PDF…"));
     let id = &app.doc().id;
     m.item(PopupItem::new("copy-csv", "Copy Table as CSV"))
         .separator()

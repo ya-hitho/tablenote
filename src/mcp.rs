@@ -11,7 +11,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rune::AppHandle;
@@ -41,13 +43,13 @@ fn socket() -> Option<PathBuf> {
 /// Takes agents' calls while the app runs. Without a socket the app works as usual.
 pub fn listen(app: AppHandle<App>) {
     std::thread::spawn(move || {
-        if let Err(e) = accept(&app) {
+        if let Err(e) = accept(app) {
             eprintln!("tablenote can’t take calls from agents: {e}");
         }
     });
 }
 
-fn accept(app: &AppHandle<App>) -> io::Result<()> {
+fn accept(app: AppHandle<App>) -> io::Result<()> {
     let path = socket().ok_or(io::ErrorKind::NotFound)?;
     if UnixStream::connect(&path).is_ok() {
         return Err(io::ErrorKind::AddrInUse.into());
@@ -57,26 +59,43 @@ fn accept(app: &AppHandle<App>) -> io::Result<()> {
     let listener = UnixListener::bind(&path)?;
     std::fs::set_permissions(&path, Permissions::from_mode(0o600))?;
     for stream in listener.incoming().flatten() {
-        // An agent that hangs up early has nothing left to be told.
-        answer(app, stream).ok();
+        // Calls wait on their own connection, so a save dialog in one call does not block others.
+        let app = app.clone();
+        std::thread::spawn(move || {
+            // An agent that hangs up early has nothing left to be told.
+            answer(app, stream).ok();
+        });
     }
     Ok(())
 }
 
 /// One connection carries one call: a line in, a line out.
-fn answer(app: &AppHandle<App>, mut stream: UnixStream) -> io::Result<()> {
+fn answer(app: AppHandle<App>, mut stream: UnixStream) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut line = String::new();
     BufReader::new(&stream).read_line(&mut line)?;
     let (name, args): (String, Value) = serde_json::from_str(&line)?;
     let (send, reply) = mpsc::channel();
+    let waiting = Arc::new(AtomicBool::new(false));
+    let waiting_in = Arc::clone(&waiting);
+    let later = send.clone();
     app.update(move |app, tx| {
-        send.send(agent::call(app, &name, args, tx)).ok();
+        if let Some(reply) = agent::call_or_wait(app, &name, args, tx, later, &waiting_in) {
+            send.send(reply).ok();
+        }
     });
-    let reply = reply
-        .recv_timeout(ANSWER)
-        .unwrap_or_else(|_| Err("tablenote is busy, perhaps with a dialog open.".into()));
-    writeln!(stream, "{}", json!(reply))
+    let closed = || Err("tablenote closed before it answered.".into());
+    let answer = match reply.recv_timeout(ANSWER) {
+        Ok(reply) => reply,
+        Err(RecvTimeoutError::Timeout) if waiting.load(Ordering::Acquire) => {
+            reply.recv().unwrap_or_else(|_| closed())
+        }
+        Err(RecvTimeoutError::Timeout) => {
+            Err("tablenote is busy, perhaps with a dialog open.".into())
+        }
+        Err(RecvTimeoutError::Disconnected) => closed(),
+    };
+    writeln!(stream, "{}", json!(answer))
 }
 
 /// Reads requests until the agent closes standard input.
@@ -172,9 +191,14 @@ fn forward(name: &str, args: &Value) -> Result<Value, String> {
         Ok(stream) => stream,
         Err(_) => launch(&path).map_err(lost)?,
     };
-    stream
-        .set_read_timeout(Some(ANSWER + Duration::from_secs(5)))
-        .map_err(lost)?;
+    if name == "export_pdf" {
+        // The person may take as long as they need in the save dialog.
+        stream.set_read_timeout(None).map_err(lost)?;
+    } else {
+        stream
+            .set_read_timeout(Some(ANSWER + Duration::from_secs(5)))
+            .map_err(lost)?;
+    }
     writeln!(stream, "{}", json!([name, args])).map_err(lost)?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).map_err(lost)?;

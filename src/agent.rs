@@ -1,6 +1,8 @@
 //! What a local agent can do to the tables. Each call is one step a person can undo.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
 
 use rune::Tx;
 use serde::de::DeserializeOwned;
@@ -22,7 +24,7 @@ const FORMAT_LIMIT: u64 = 20_000;
 /// The most formula results or errors one edit reports.
 const REPORT_LIMIT: usize = 100;
 
-type Reply = Result<Json, String>;
+pub type Reply = Result<Json, String>;
 
 pub fn instructions() -> String {
     let names: Vec<&str> = FUNCTIONS.iter().map(|f| f.name).collect();
@@ -34,7 +36,8 @@ pub fn instructions() -> String {
          shows above the cells, so leave it out of them. =SPARK(B2:M2) draws a small trend line \
          inside its cell; there are no charts or formulas that read other tables. Use \
          merge_cells and unmerge_cells for merged areas, and format_cells with wrap for wrapped \
-         text. Functions: {}.",
+         text. export_pdf opens the save dialog for the person to choose where to save a PDF. \
+         Functions: {}.",
         names.join(", ")
     )
 }
@@ -211,6 +214,17 @@ pub fn tools() -> Vec<Json> {
             &["table"],
             json!({"table": table}),
         ),
+        tool(
+            "export_pdf",
+            "Export a table as a PDF whose page size follows the content. Opens a save dialog \
+             so the person chooses where to save it. Returns the saved path, or \"Export \
+             cancelled\" when the person cancels.",
+            false,
+            &["table"],
+            json!({
+                "table": table,
+            }),
+        ),
     ]
 }
 
@@ -309,6 +323,12 @@ struct Open {
     table: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Export {
+    table: String,
+}
+
 /// Runs one tool.
 pub fn call(app: &mut App, tool: &str, args: Json, tx: &mut Tx) -> Reply {
     match tool {
@@ -324,8 +344,49 @@ pub fn call(app: &mut App, tool: &str, args: Json, tx: &mut Tx) -> Reply {
         "sort_rows" => sort(app, from(args)?, tx),
         "update_table" => update(app, from(args)?, tx),
         "open_table" => open(app, from(args)?, tx),
+        "export_pdf" => {
+            Err("export_pdf asks the person where to save, so it runs asynchronously.".into())
+        }
         _ => Err(format!("There is no tool named {tool}.")),
     }
+}
+
+/// Runs a tool that answers now, or starts one that waits for a save dialog and answers on
+/// `later`. `deferred` is set before returning `None`.
+pub fn call_or_wait(
+    app: &mut App,
+    tool: &str,
+    args: Json,
+    tx: &mut Tx,
+    later: Sender<Reply>,
+    deferred: &AtomicBool,
+) -> Option<Reply> {
+    if tool != "export_pdf" {
+        return Some(call(app, tool, args, tx));
+    }
+    let a: Export = match from(args) {
+        Ok(a) => a,
+        Err(e) => return Some(Err(e)),
+    };
+    let i = match find(app, &a.table) {
+        Ok(i) => i,
+        Err(e) => return Some(Err(e)),
+    };
+    let sheet = app.docs[i].sheet.clone();
+    if sheet.used() == (0, 0) {
+        return Some(Err("This table is empty.".into()));
+    }
+    let title = app.docs[i].title.clone();
+    deferred.store(true, Ordering::Release);
+    crate::pdf::export_dialog(tx, sheet, title, move |_tx, outcome| {
+        let reply = match outcome {
+            Ok(Some(path)) => Ok(json!({"path": path.to_string_lossy()})),
+            Ok(None) => Err("Export cancelled".into()),
+            Err(e) => Err(e),
+        };
+        later.send(reply).ok();
+    });
+    None
 }
 
 fn from<T: DeserializeOwned>(args: Json) -> Result<T, String> {

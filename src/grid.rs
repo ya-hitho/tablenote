@@ -20,7 +20,7 @@ use crate::theme::{Theme, cell_font, font, text_width as base_text_width};
 pub const HEAD_H: f32 = 24.0;
 /// The strip of row numbers.
 pub const GUTTER: f32 = 44.0;
-const PAD: f32 = 7.0;
+pub(crate) const PAD: f32 = 7.0;
 pub const SCROLLER: &str = "grid-scroll";
 /// Rows and columns drawn past each edge, so a small scroll rebuilds nothing.
 const SPARE: u32 = 6;
@@ -84,12 +84,12 @@ fn cell_font_for(app: &App, bold: bool, italic: bool) -> rune::TextStyle {
 }
 
 /// A wrapped cell's line height before zoom, matching Rune's default 1.25 line height.
-const CELL_LINE: f32 = 13.0 * 1.25;
+pub(crate) const CELL_LINE: f32 = 13.0 * 1.25;
 /// Space above and below the lines of a wrapped cell.
-const WRAP_PAD: f32 = 8.0;
+pub(crate) const WRAP_PAD: f32 = 8.0;
 
 /// How many lines `text` takes when wrapped to `width`, at the cell font.
-fn wrap_lines(text: &str, width: f32, bold: bool) -> usize {
+pub(crate) fn wrap_lines(text: &str, width: f32, bold: bool) -> usize {
     let width = width.max(1.0);
     let mut total = 0;
     for para in text.split('\n') {

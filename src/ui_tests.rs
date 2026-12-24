@@ -1428,6 +1428,54 @@ fn a_small_swipe_a_scroll_or_a_press_leaves_the_list_closed() {
     assert!(!w.rt.state.swipe.is_open("trip"));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn export_pdf_asks_for_a_path_and_writes_the_pdf() {
+    let mut w = Window::blank();
+    w.keys("Item\tCost\nTea\t12000\n");
+    w.rt.update(|app, tx| {
+        assert!(app.command("export-pdf", tx));
+    });
+    w.frames(2);
+    let (kind, options) = w.rt.file_dialog().expect("the save dialog opens");
+    assert_eq!(kind, rune::FileDialogKind::Save);
+    assert_eq!(options.title, "Export PDF");
+    assert_eq!(options.file_name.as_deref(), Some("Untitled.pdf"));
+    let dir = std::env::temp_dir().join(format!("tablenote-pdf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("out.pdf");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.frames(4);
+    let bytes = std::fs::read(&path).expect("the PDF is written");
+    assert!(bytes.starts_with(b"%PDF-1.4\n"));
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("/Type /Page"));
+    assert!(text.contains("/Count 1"));
+    assert!(bytes.len() > 500, "expected a rendered page, got {} bytes", bytes.len());
+
+    // Cancelling writes nothing and reports no error.
+    w.rt.update(|app, tx| {
+        app.command("export-pdf", tx);
+    });
+    w.frames(1);
+    assert!(w.rt.file_dialog().is_some());
+    let other = dir.join("cancelled.pdf");
+    w.rt.resolve_file_dialog(None).unwrap();
+    w.frames(2);
+    assert!(!other.exists());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn an_empty_table_does_not_open_the_pdf_dialog() {
+    let mut w = Window::blank();
+    w.rt.update(|app, tx| {
+        app.command("export-pdf", tx);
+    });
+    w.frames(2);
+    assert!(w.rt.file_dialog().is_none());
+}
+
 #[cfg(unix)]
 mod agent {
     use serde_json::json;
@@ -1629,6 +1677,100 @@ mod agent {
             .agent("merge_cells", json!({"table": id, "range": "C1"}))
             .unwrap_err();
         assert!(error.contains("two cells"), "{error}");
+    }
+
+    #[test]
+    fn an_agent_exports_pdf_through_the_save_dialog() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{mpsc, Arc};
+        use std::time::Duration;
+
+        let mut w = Window::blank();
+        let id = w.rt.state.doc().id.clone();
+        w.agent(
+            "write_cells",
+            json!({"table": id, "start": "A1", "rows": [["Item", "Cost"], ["Tea", "12000"]]}),
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("tablenote-agent-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("agent.pdf");
+        let (send, recv) = mpsc::channel();
+        let waiting = Arc::new(AtomicBool::new(false));
+        let waiting_in = Arc::clone(&waiting);
+        let table = id.clone();
+        w.rt.update(move |app, tx| {
+            let later = send.clone();
+            if let Some(reply) = crate::agent::call_or_wait(
+                app,
+                "export_pdf",
+                json!({"table": table}),
+                tx,
+                later,
+                &waiting_in,
+            ) {
+                send.send(reply).ok();
+            }
+        });
+        w.frames(2);
+        assert!(waiting.load(Ordering::Acquire));
+        let (kind, options) = w.rt.file_dialog().expect("the save dialog opens");
+        assert_eq!(kind, rune::FileDialogKind::Save);
+        assert_eq!(options.title, "Export PDF");
+        w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+        w.frames(4);
+        let reply = recv.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        assert_eq!(reply["path"], json!(path.to_string_lossy()));
+        assert!(std::fs::read(&path).unwrap().starts_with(b"%PDF-1.4\n"));
+
+        // Cancelling reports it plainly.
+        let (send, recv) = mpsc::channel();
+        let waiting = Arc::new(AtomicBool::new(false));
+        let waiting_in = Arc::clone(&waiting);
+        w.rt.update(move |app, tx| {
+            let later = send.clone();
+            if let Some(reply) = crate::agent::call_or_wait(
+                app,
+                "export_pdf",
+                json!({"table": id}),
+                tx,
+                later,
+                &waiting_in,
+            ) {
+                send.send(reply).ok();
+            }
+        });
+        w.frames(2);
+        assert!(w.rt.file_dialog().is_some());
+        w.rt.resolve_file_dialog(None).unwrap();
+        w.frames(2);
+        let reply = recv.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(reply.unwrap_err(), "Export cancelled");
+
+        // An empty table is refused at once without a dialog.
+        let mut empty = Window::blank();
+        let empty_id = empty.rt.state.doc().id.clone();
+        let (send, _recv) = mpsc::channel();
+        let waiting = Arc::new(AtomicBool::new(false));
+        let waiting_in = Arc::clone(&waiting);
+        let immediate = Arc::new(std::sync::Mutex::new(None));
+        let slot = Arc::clone(&immediate);
+        empty.rt.update(move |app, tx| {
+            *slot.lock().unwrap() = crate::agent::call_or_wait(
+                app,
+                "export_pdf",
+                json!({"table": empty_id}),
+                tx,
+                send.clone(),
+                &waiting_in,
+            );
+        });
+        empty.frames(1);
+        assert!(!waiting.load(Ordering::Acquire));
+        let error = immediate.lock().unwrap().take().unwrap().unwrap_err();
+        assert!(error.contains("empty"), "{error}");
+        assert!(empty.rt.file_dialog().is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

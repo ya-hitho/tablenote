@@ -13,6 +13,7 @@ tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](h
 - View zoom from 50% to 200% in 5% steps with `Ctrl+=`, `Ctrl+-` and `Ctrl+0`. Zoom scales cells only; the column and row headers keep their size.
 - Sorting, filling, and undo.
 - CSV import and export.
+- PDF export from the File menu or the More menu. The page size follows the table's content. Each page uses white paper with cell styles, wrapped and merged cells, and light gridlines. Tall tables split between rows and repeat the frozen first row on every page. Wide tables scale down to fit the 20 inch page width limit. The save dialog lets you choose the file name and location.
 - Multiple directories at once: keep tables in the local default, any number of local folders or mounted cloud drives such as Dropbox, Nextcloud, ownCloud, Google Drive, pCloudDrive or Proton Drive, and any rclone remote configured on Linux (Google Drive, OneDrive, Dropbox, SFTP, S3 and others). Selecting a directory from the storage menu shows only that directory's tables and sets where new tables go. Each table belongs to one directory. In the directory list, hovering an added local directory or remote shows a small remove icon; removing it forgets the directory and its tables in tablenote without deleting the directory or its files. Hovering **Add Remote Directory** opens the configured rclone remotes in a list to the right.
 - Move or copy any table to another directory from its list context menu or the More menu. Moving the open table follows it to the new directory; copying creates a separate table there. Tables in other directories stay hidden until that directory is selected.
 - Pin tables to keep them at the top of their directory in a Pinned section. Pin or unpin from a table's context menu or the More menu; the pin state stays with the table and syncs with its file.
@@ -86,4 +87,4 @@ Or put this under `mcp.servers` in `opencode.json`:
 }
 ```
 
-Then ask for something like "Make a table comparing these three quotes". tablenote opens by itself if it is closed.
+Then ask for something like "Make a table comparing these three quotes". tablenote opens by itself if it is closed. The MCP `export_pdf` tool exports a table as a PDF and always opens the save dialog so you choose where to save it.
