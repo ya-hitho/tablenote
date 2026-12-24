@@ -805,6 +805,14 @@ fn grid_hair(app: &App, hair: f32) -> f32 {
     }
 }
 
+fn grid_line(app: &App, t: &Theme) -> Color {
+    if app.sheet().bold_grid {
+        Color::srgb(0x000000)
+    } else {
+        t.line
+    }
+}
+
 fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     let sheet = app.sheet();
     let (fr, fc) = (sheet.frozen_rows, sheet.frozen_cols);
@@ -817,19 +825,20 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     let (x0, x1) = (col_x(app, cols.0), col_x(app, cols.1));
     let (y0, y1) = (layer.y(app, layer.rows.0), layer.y(app, layer.rows.1));
     let line = grid_hair(app, hair);
+    let ink = grid_line(app, t);
     let mut out = Vec::new();
 
     for row in layer.rows.0..layer.rows.1 {
         out.push(
             el().absolute(x0, layer.y(app, row + 1) - line)
                 .size(x1 - x0, line)
-                .fill(t.line),
+                .fill(ink),
         );
     }
     let mut x = x0;
     for c in cols.0..cols.1 {
         x += col_w(app, c);
-        out.push(el().absolute(x - line, y0).size(line, y1 - y0).fill(t.line));
+        out.push(el().absolute(x - line, y0).size(line, y1 - y0).fill(ink));
     }
 
     let editing = app.editing.as_ref().map(|e| e.pos);
@@ -877,7 +886,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
                 el().absolute(mx - line, my - line)
                     .size(mw + line, mh + line)
                     .fill(bg)
-                    .border(line, t.line),
+                    .border(line, ink),
             );
             if owns_text
                 && let Some(cell) = sheet.cell(m.min)
@@ -1743,11 +1752,14 @@ mod tests {
     }
 
     #[test]
-    fn bold_gridlines_double_cell_rule_thickness() {
+    fn bold_gridlines_double_cell_rule_thickness_and_use_black() {
         let mut app = App::with(Prefs::memory());
+        let t = crate::theme::theme(false);
         assert_eq!(grid_hair(&app, 1.0), 1.0);
+        assert_eq!(grid_line(&app, &t), t.line);
         app.doc_mut().sheet.bold_grid = true;
         assert_eq!(grid_hair(&app, 1.0), 2.0);
         assert_eq!(grid_hair(&app, 0.5), 1.0);
+        assert_eq!(grid_line(&app, &t), rune::Color::srgb(0x000000));
     }
 }
