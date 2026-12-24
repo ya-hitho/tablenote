@@ -88,3 +88,14 @@ Or put this under `mcp.servers` in `opencode.json`:
 ```
 
 Then ask for something like "Make a table comparing these three quotes". tablenote opens by itself if it is closed. The MCP `export_pdf` tool exports a table as a PDF and always opens the save dialog so you choose where to save it.
+
+## Credits
+
+- [Taylor Otwell](https://github.com/taylorotwell) made [Tables](https://github.com/taylorotwell/tables), the original macOS app and design that tablenote ports to Linux.
+- [Anomaly](https://github.com/anomalyco) made [Rune](https://github.com/anomalyco/rune), the native UI framework tablenote is built with.
+- [Tailwind CSS](https://tailwindcss.com) provides the default colour palette used for cell colours.
+- tablenote also uses [Rust](https://www.rust-lang.org), [serde](https://serde.rs), [rclone](https://rclone.org), [Nuxt](https://nuxt.com), [Vue.js](https://vuejs.org) and [vgpu](https://www.npmjs.com/package/vgpu).
+
+## License
+
+tablenote is open source under the [MIT License](LICENSE). Third-party projects keep their own licenses.

@@ -37,7 +37,15 @@ useSeoMeta({
     <Features />
 
     <footer>
-      <p><a :href="github">Source on Gitea</a></p>
+      <p>
+        <a :href="github">Source on Gitea</a>
+        ·
+        <a href="https://github.com/ya-hitho/tablenote/blob/main/LICENSE">MIT License</a>
+      </p>
+      <p class="credits">
+        tablenote is a Linux port of <a href="https://github.com/taylorotwell/tables">Tables</a> by Taylor Otwell.<br>
+        Built with <a href="https://github.com/anomalyco/rune">Rune</a> by Anomaly.
+      </p>
     </footer>
   </main>
 </template>
