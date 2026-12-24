@@ -1,14 +1,20 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 builds a Linux tarball and publishes it once the tests have passed
-# on main for the same commit.
+# Every push to main builds a Linux tarball and publishes it as a GitHub Release once the tests for
+# the same commit have passed. The version starts at the Cargo.toml version and increments the
+# patch on each later push: v0.2.0, v0.2.1, and so on.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   actions: read
   contents: write
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -21,8 +27,32 @@ jobs:
           # The release notes read the commits since the previous tag.
           fetch-depth: 0
 
-      - name: Check the tag matches the app's version
-        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - name: Decide the next version
+        id: version
+        run: |
+          base=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          latest=$(git tag --list 'v*' | sed -n 's/^v\([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p' | sort -V | tail -n 1)
+          if [ -z "$latest" ]; then
+            version=$base
+          else
+            IFS=. read -r bmaj bmin bpat <<< "$base"
+            IFS=. read -r lmaj lmin lpat <<< "$latest"
+            if (( lmaj > bmaj || (lmaj == bmaj && lmin > bmin) || (lmaj == bmaj && lmin == bmin && lpat >= bpat) )); then
+              version="$lmaj.$lmin.$((lpat + 1))"
+            else
+              version=$base
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing v$version"
+
+      - name: Set the build version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sed -i "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
+          sed -i "/^name = \"tablenote\"$/{n;s/^version = .*/version = \"$VERSION\"/}" Cargo.lock
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -57,6 +87,12 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" dist/tablenote-linux-x86_64.tar.gz --verify-tag --notes-file "$RUNNER_TEMP/notes.md" --title "tablenote ${GITHUB_REF_NAME#v}"
+          scripts/release-notes.sh "$TAG" "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/tablenote-linux-x86_64.tar.gz --clobber
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --title "tablenote ${TAG#v}" --latest
+          else
+            gh release create "$TAG" dist/tablenote-linux-x86_64.tar.gz --target "$GITHUB_SHA" --notes-file "$RUNNER_TEMP/notes.md" --title "tablenote ${TAG#v}" --latest
+          fi

@@ -60,6 +60,10 @@ git config core.hooksPath .githooks
 
 Every `git push` then runs `local-ci check` from `.githooks/pre-push` at low priority (`nice -n 10`): clippy, shellcheck, the test suite, and `scripts/linux-app.sh` to build the release under `dist/linux`. A failed stage stops the push. Reports land in `.git/local-ci/`. Run the same gate by hand with `local-ci check`.
 
+### Releases
+
+Every push to `main` builds `dist/tablenote-linux-x86_64.tar.gz` in GitHub Actions and publishes it as a GitHub Release after the tests for that commit pass. The first release is `v0.2.0`; each later push increments the patch, `v0.2.1`, `v0.2.2`, and so on. `.lazygit.post-push.sh` mirrors `main` to GitHub when a push lands on Gitea.
+
 Builds keep resource use low: Cargo runs at most four jobs, dev builds carry no debug info, and clang with lld links the large binaries. Rune's dependencies are optimized once in release; this crate itself uses optimization level 0 in release so a one-file rebuild takes about 7 seconds here instead of over 30.
 
 Settings and the tables live under `~/.config/tablenote/`. You can also run tablenote headlessly from a debug build:
