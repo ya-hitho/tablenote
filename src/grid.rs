@@ -807,7 +807,7 @@ fn grid_hair(app: &App, hair: f32) -> f32 {
 
 fn grid_line(app: &App, t: &Theme) -> Color {
     if app.sheet().bold_grid {
-        Color::srgb(0x000000)
+        Color::srgb(if t.dark { 0xFFFFFF } else { 0x000000 })
     } else {
         t.line
     }
@@ -1752,14 +1752,18 @@ mod tests {
     }
 
     #[test]
-    fn bold_gridlines_double_cell_rule_thickness_and_use_black() {
+    fn bold_gridlines_double_cell_rule_thickness_and_use_pure_monochrome() {
         let mut app = App::with(Prefs::memory());
-        let t = crate::theme::theme(false);
-        assert_eq!(grid_hair(&app, 1.0), 1.0);
-        assert_eq!(grid_line(&app, &t), t.line);
-        app.doc_mut().sheet.bold_grid = true;
-        assert_eq!(grid_hair(&app, 1.0), 2.0);
-        assert_eq!(grid_hair(&app, 0.5), 1.0);
-        assert_eq!(grid_line(&app, &t), rune::Color::srgb(0x000000));
+        for dark in [false, true] {
+            let t = crate::theme::theme(dark);
+            assert_eq!(grid_hair(&app, 1.0), 1.0);
+            assert_eq!(grid_line(&app, &t), t.line);
+            app.doc_mut().sheet.bold_grid = true;
+            assert_eq!(grid_hair(&app, 1.0), 2.0);
+            assert_eq!(grid_hair(&app, 0.5), 1.0);
+            let expected = if dark { 0xFFFFFF } else { 0x000000 };
+            assert_eq!(grid_line(&app, &t), rune::Color::srgb(expected));
+            app.doc_mut().sheet.bold_grid = false;
+        }
     }
 }
