@@ -30,7 +30,7 @@ useSeoMeta({
     <div class="shot">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="/screenshot-dark-969.webp 969w, /screenshot-dark-1938.webp 1938w" sizes="min(969px, 109vw)">
-        <img src="/screenshot-light-1938.webp" srcset="/screenshot-light-969.webp 969w, /screenshot-light-1938.webp 1938w" sizes="min(969px, 109vw)" width="1938" height="1212" fetchpriority="high" alt="tablenote showing a monthly budget, with a column of spending selected and its sum, average, and count in the corner">
+        <img src="/screenshot-light-1938.webp" srcset="/screenshot-light-969.webp 969w, /screenshot-light-1938.webp 1938w" sizes="min(969px, 109vw)" width="1938" height="1308" fetchpriority="high" alt="tablenote showing a monthly budget, with a column of spending selected and its sum, average, and count in the corner">
       </picture>
     </div>
 
