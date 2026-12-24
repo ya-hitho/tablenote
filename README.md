@@ -96,6 +96,10 @@ Then ask for something like "Make a table comparing these three quotes". tableno
 - [Tailwind CSS](https://tailwindcss.com) provides the default colour palette used for cell colours.
 - tablenote also uses [Rust](https://www.rust-lang.org), [serde](https://serde.rs), [rclone](https://rclone.org), [Nuxt](https://nuxt.com), [Vue.js](https://vuejs.org) and [vgpu](https://www.npmjs.com/package/vgpu).
 
+## AI development disclaimer
+
+This repository is worked on with the [OpenCode](https://opencode.ai) harness using the DeepSeek V4.1 Flash 1214 model.
+
 ## License
 
 tablenote is open source under the [MIT License](LICENSE). Third-party projects keep their own licenses.

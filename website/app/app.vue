@@ -44,7 +44,8 @@ useSeoMeta({
       </p>
       <p class="credits">
         tablenote is a Linux port of <a href="https://github.com/taylorotwell/tables">Tables</a> by Taylor Otwell.<br>
-        Built with <a href="https://github.com/anomalyco/rune">Rune</a> by Anomaly.
+        Built with <a href="https://github.com/anomalyco/rune">Rune</a> by Anomaly.<br>
+        Worked on with <a href="https://opencode.ai">OpenCode</a> using the DeepSeek V4.1 Flash 1214 model.
       </p>
     </footer>
   </main>
