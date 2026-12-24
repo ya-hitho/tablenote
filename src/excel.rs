@@ -326,7 +326,7 @@ fn read_xlsx(path: &Path) -> Result<Import, String> {
             }
             sheet.put(Pos::new(col, row), cell);
         }
-        sheet.header = true;
+        sheet.set_freeze(1, 0);
         result.sheets.push((name, sheet));
     }
     Ok(result)
@@ -383,7 +383,7 @@ where
                 sheet.put(Pos::new(col, row), cell);
             }
         }
-        sheet.header = true;
+        sheet.set_freeze(1, 0);
         result.sheets.push((name, sheet));
     }
     Ok(result)
@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(book.sheets.len(), 4);
         let names: Vec<&str> = book.sheets.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["Orçamento", "Resumo", "Hidden", "Empty"]);
-        assert!(book.sheets.iter().all(|(_, s)| s.header));
+        assert!(book.sheets.iter().all(|(_, s)| s.frozen_rows == 1 && s.frozen_cols == 0));
 
         let pos = |col, row| Pos::new(col, row);
         let budget = &book.sheets[0].1;
@@ -508,7 +508,7 @@ mod tests {
             assert_eq!(book.sheets.len(), 4, "{file}");
             let names: Vec<&str> = book.sheets.iter().map(|(n, _)| n.as_str()).collect();
             assert_eq!(names, ["Orçamento", "Resumo", "Hidden", "Empty"], "{file}");
-            assert!(book.sheets.iter().all(|(_, s)| s.header));
+            assert!(book.sheets.iter().all(|(_, s)| s.frozen_rows == 1 && s.frozen_cols == 0));
 
             let pos = |col, row| Pos::new(col, row);
             let budget = &book.sheets[0].1;
@@ -548,6 +548,6 @@ mod tests {
             ["1.23", "12.34", "123.45", "1234.56"],
             "{values:?}"
         );
-        assert!(sheet.header);
+        assert_eq!((sheet.frozen_rows, sheet.frozen_cols), (1, 0));
     }
 }

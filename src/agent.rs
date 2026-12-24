@@ -96,13 +96,15 @@ pub fn tools() -> Vec<Json> {
         ),
         tool(
             "create_table",
-            "Make a new table, optionally with cells from A1.",
+            "Make a new table, optionally with cells from A1 and frozen rows or columns.",
             false,
             &["title"],
             json!({
                 "title": {"type": "string"},
                 "rows": rows,
-                "header": {"type": "boolean", "description": "Keep the first row in view and out of sorting. Default: false."},
+                "frozen_rows": {"type": "integer", "minimum": 0, "description": "Rows kept in view at the top and out of sorting. Default: 0."},
+                "frozen_cols": {"type": "integer", "minimum": 0, "description": "Columns kept in view at the left. Default: 0."},
+                "header": {"type": "boolean", "description": "Legacy alias for frozen_rows: 1 when true, 0 when false. Ignored when frozen_rows is given."},
             }),
         ),
         tool(
@@ -193,13 +195,15 @@ pub fn tools() -> Vec<Json> {
         ),
         tool(
             "update_table",
-            "Rename a table, keep its first row in view, or set column widths.",
+            "Rename a table, freeze rows or columns, or set column widths.",
             false,
             &["table"],
             json!({
                 "table": table,
                 "title": {"type": "string"},
-                "header": {"type": "boolean", "description": "Keep the first row in view and out of sorting."},
+                "frozen_rows": {"type": "integer", "minimum": 0, "description": "Rows kept in view at the top and out of sorting."},
+                "frozen_cols": {"type": "integer", "minimum": 0, "description": "Columns kept in view at the left."},
+                "header": {"type": "boolean", "description": "Legacy alias for frozen_rows: 1 when true, 0 when false. Ignored when frozen_rows is given."},
                 "widths": {
                     "type": "object",
                     "additionalProperties": {"type": "number", "minimum": 32, "maximum": 800},
@@ -256,8 +260,9 @@ struct Create {
     title: String,
     #[serde(default)]
     rows: Rows,
-    #[serde(default)]
-    header: bool,
+    frozen_rows: Option<u32>,
+    frozen_cols: Option<u32>,
+    header: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -323,6 +328,8 @@ struct Sort {
 struct Update {
     table: String,
     title: Option<String>,
+    frozen_rows: Option<u32>,
+    frozen_cols: Option<u32>,
     header: Option<bool>,
     #[serde(default)]
     widths: BTreeMap<String, f32>,
@@ -501,7 +508,9 @@ fn read(app: &App, a: Read) -> Reply {
         let mut out = json!({
             "id": doc.id,
             "title": doc.title,
-            "header": sheet.header,
+            "frozen_rows": sheet.frozen_rows,
+            "frozen_cols": sheet.frozen_cols,
+            "header": sheet.frozen_rows > 0,
             "used": used(sheet).map(|r| r.to_string()),
         });
         if !sheet.merges().is_empty() {
@@ -624,8 +633,11 @@ fn create(app: &mut App, a: Create, tx: &mut Tx) -> Reply {
     let start = Pos::new(0, 0);
     let wrote = block(start, &a.rows)?;
     let mut sheet = Sheet::default();
-    sheet.header = a.header;
     enter(&mut sheet, start, &a.rows);
+    let frozen_rows = a
+        .frozen_rows
+        .unwrap_or_else(|| u32::from(a.header.unwrap_or(false)));
+    sheet.set_freeze(frozen_rows, a.frozen_cols.unwrap_or(0));
     app.add_doc(a.title.trim(), sheet);
     app.touched_at(0, tx);
     let id = app.docs[0].id.clone();
@@ -699,8 +711,8 @@ fn join(app: &mut App, a: Merge, merge: bool, tx: &mut Tx) -> Reply {
         if r.is_single() {
             return Err("A merged area needs at least two cells.".into());
         }
-        if sheet.header && r.min.row == 0 && r.max.row > 0 {
-            return Err("Can’t merge across the kept first row. Keep it in view off or merge inside one row.".into());
+        if sheet.crosses_frozen_rows(r) {
+            return Err("Can’t merge across frozen rows. Unfreeze panes or merge inside one pane.".into());
         }
         if u64::from(r.cols()) * u64::from(r.rows()) > FORMAT_LIMIT {
             return Err(format!("{} is too many cells to merge at once.", a.range.trim()));
@@ -757,7 +769,7 @@ fn sort(app: &mut App, a: Sort, tx: &mut Tx) -> Reply {
             );
             (r.min.col <= max.col && r.min.row < max.row).then(|| Rect::new(r.min, max))
         }
-        None => sheet.sort_region(Pos::new(col, u32::from(sheet.header))),
+        None => sheet.sort_region(Pos::new(col, sheet.frozen_rows)),
     };
     let region = region.ok_or("There aren’t two filled rows there to sort.")?;
     let values = with_results(app, i, |_, calc| calc.values().clone());
@@ -780,8 +792,15 @@ fn update(app: &mut App, a: Update, tx: &mut Tx) -> Reply {
         app.rename_at(i, title.trim(), tx)?;
     }
     let i = find(app, &id)?;
+    let old_rows = app.docs[i].sheet.frozen_rows;
+    let old_cols = app.docs[i].sheet.frozen_cols;
+    let frozen_rows = a
+        .frozen_rows
+        .or_else(|| a.header.map(u32::from))
+        .unwrap_or(old_rows);
+    let frozen_cols = a.frozen_cols.unwrap_or(old_cols);
     app.change_at(i, tx, |s| {
-        s.header = a.header.unwrap_or(s.header);
+        s.set_freeze(frozen_rows, frozen_cols);
         for (col, w) in widths {
             s.set_width(col, w);
         }

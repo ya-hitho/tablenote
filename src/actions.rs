@@ -259,7 +259,18 @@ impl App {
                 );
             }
             "sort-up" | "sort-down" => self.sort(self.sel().active.col, id == "sort-down", tx),
-            "header" => self.change(tx, |s| s.header = !s.header),
+            "freeze-at" => {
+                let p = self.sel().active;
+                self.freeze(p.row, p.col, tx);
+            }
+            "freeze-top-row" => self.freeze(1, 0, tx),
+            "freeze-first-column" => self.freeze(0, 1, tx),
+            "unfreeze" => self.freeze(0, 0, tx),
+            "header" => {
+                let rows = if self.sheet().frozen_rows == 0 { 1 } else { 0 };
+                let cols = self.sheet().frozen_cols;
+                self.freeze(rows, cols, tx);
+            }
             "fill-down" => self.fill_edge(true, tx),
             "fill-right" => self.fill_edge(false, tx),
             "copy-csv" => tx.copy(self.csv()),
@@ -279,11 +290,25 @@ impl App {
                 let id = self.doc().id.clone();
                 self.delete_doc(&id, tx);
             }
-            _ => match id.split_once(':').map(|(way, col)| (way, col.parse())) {
-                Some((way @ ("sort-up" | "sort-down"), Ok(col))) => {
-                    self.sort(col, way == "sort-down", tx);
+            _ => {
+                let Some((way, arg)) = id.split_once(':') else {
+                    return false;
+                };
+                let Ok(n) = arg.parse::<u32>() else {
+                    return false;
+                };
+                match way {
+                    "sort-up" | "sort-down" => self.sort(n, way == "sort-down", tx),
+                    "freeze-rows" => {
+                        let cols = self.sheet().frozen_cols;
+                        self.freeze(n, cols, tx);
+                    }
+                    "freeze-cols" => {
+                        let rows = self.sheet().frozen_rows;
+                        self.freeze(rows, n, tx);
+                    }
+                    _ => return false,
                 }
-                _ => return false,
             },
         }
         true
@@ -305,6 +330,10 @@ impl App {
     /// How the active cell writes its date.
     pub fn shown_date_style(&self) -> DateStyle {
         self.style().date_style
+    }
+
+    fn freeze(&mut self, rows: u32, cols: u32, tx: &mut Tx) {
+        self.change(tx, |s| s.set_freeze(rows, cols));
     }
 
     pub fn restyle(&mut self, tx: &mut Tx, f: impl Fn(&mut Style)) {
@@ -662,7 +691,7 @@ impl App {
                 sheet.enter(Pos::new(c as u32, r as u32), input);
             }
         }
-        sheet.header = true;
+        sheet.set_freeze(1, 0);
         let title = path
             .file_stem()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -830,7 +859,7 @@ fn add_sorts(menu: PopupMenu, app: &App) -> PopupMenu {
         let columns = (r.min.col..=r.max.col).map(|c| {
             let heading = Pos::new(c, 0);
             let mut name = format!("Column {}", col_name(c));
-            if sheet.header && !sheet.input(heading).is_empty() {
+            if sheet.frozen_rows > 0 && !sheet.input(heading).is_empty() {
                 name = format!("{name} ({})", app.calc.display(sheet, heading));
             }
             PopupItem::new(format!("{id}:{c}"), name)
@@ -840,6 +869,10 @@ fn add_sorts(menu: PopupMenu, app: &App) -> PopupMenu {
 }
 
 pub fn cell_menu(app: &App) -> PopupMenu {
+    cell_menu_with(app, true)
+}
+
+fn cell_menu_with(app: &App, freeze: bool) -> PopupMenu {
     let r = app.sel().rect();
     let rows = if r.rows() == 1 {
         "Delete Row".into()
@@ -869,6 +902,21 @@ pub fn cell_menu(app: &App) -> PopupMenu {
     let m = add(m, &[("", "")])
         .item(PopupItem::new("wrap", "Wrap Text").checked(app.style().wrap))
         .item(PopupItem::new("merge", merge_label(app)));
+    let m = if freeze {
+        let sheet = app.sheet();
+        let active = app.sel().active;
+        let frozen = sheet.frozen_rows > 0 || sheet.frozen_cols > 0;
+        let freeze_at = PopupItem::new("freeze-at", format!("Freeze at {active}"))
+            .checked(sheet.frozen_rows == active.row && sheet.frozen_cols == active.col);
+        let m = m.separator().item(freeze_at);
+        if frozen {
+            m.item(PopupItem::new("unfreeze", "Unfreeze Panes"))
+        } else {
+            m
+        }
+    } else {
+        m
+    };
     add(
         m,
         &[
@@ -879,6 +927,33 @@ pub fn cell_menu(app: &App) -> PopupMenu {
             ("delete-cols", &cols),
         ],
     )
+}
+
+/// Puts a freeze command at the head of a cell menu for a row or column header.
+fn with_freeze_first(item: PopupItem, menu: PopupMenu) -> PopupMenu {
+    let mut out = PopupMenu::new().item(item).separator();
+    out.entries.extend(menu.entries);
+    out
+}
+
+pub fn row_menu(app: &App, row: u32) -> PopupMenu {
+    let count = row + 1;
+    let item = PopupItem::new(
+        format!("freeze-rows:{count}"),
+        format!("Freeze Through Row {count}"),
+    )
+    .checked(app.sheet().frozen_rows == count);
+    with_freeze_first(item, cell_menu_with(app, false))
+}
+
+pub fn column_menu(app: &App, col: u32) -> PopupMenu {
+    let count = col + 1;
+    let item = PopupItem::new(
+        format!("freeze-cols:{count}"),
+        format!("Freeze Through Column {}", col_name(col)),
+    )
+    .checked(app.sheet().frozen_cols == count);
+    with_freeze_first(item, cell_menu_with(app, false))
 }
 
 fn merge_label(app: &App) -> &'static str {
@@ -952,9 +1027,22 @@ pub fn total_menu() -> PopupMenu {
 }
 
 pub fn more_menu(app: &App) -> PopupMenu {
+    let sheet = app.sheet();
     let m = PopupMenu::new()
-        .item(PopupItem::new("header", "Keep First Row in View").checked(app.sheet().header))
-        .separator();
+        .item(
+            PopupItem::new("freeze-top-row", "Freeze Top Row")
+                .checked(sheet.frozen_rows == 1 && sheet.frozen_cols == 0),
+        )
+        .item(
+            PopupItem::new("freeze-first-column", "Freeze First Column")
+                .checked(sheet.frozen_rows == 0 && sheet.frozen_cols == 1),
+        );
+    let m = if sheet.frozen_rows > 0 || sheet.frozen_cols > 0 {
+        m.item(PopupItem::new("unfreeze", "Unfreeze Panes"))
+    } else {
+        m
+    };
+    let m = m.separator();
     let m = add_sorts(m, app).separator();
     #[cfg(not(target_arch = "wasm32"))]
     let m = m

@@ -177,8 +177,9 @@ pub struct Sheet {
     merges: Rc<BTreeMap<Pos, Rect>>,
     /// Rows with wrapped cells and the columns they are in, kept in step with `cells`.
     wraps: Rc<BTreeMap<u32, BTreeSet<u32>>>,
-    /// The first row stays in view while the rest scrolls, and sorting leaves it alone.
-    pub header: bool,
+    /// Rows and columns kept in view at the top and left while the rest scrolls.
+    pub frozen_rows: u32,
+    pub frozen_cols: u32,
     cols: u32,
     rows: u32,
 }
@@ -191,7 +192,8 @@ impl Default for Sheet {
             heights: Rc::default(),
             merges: Rc::default(),
             wraps: Rc::default(),
-            header: false,
+            frozen_rows: 0,
+            frozen_cols: 0,
             cols: START_COLS,
             rows: START_ROWS,
         }
@@ -205,6 +207,18 @@ impl Sheet {
 
     pub fn rows(&self) -> u32 {
         self.rows
+    }
+
+    /// Keeps `rows` rows at the top and `cols` columns at the left in view. Clamped so a slice
+    /// of the sheet always scrolls.
+    pub fn set_freeze(&mut self, rows: u32, cols: u32) {
+        self.frozen_rows = rows.min(self.rows.saturating_sub(1));
+        self.frozen_cols = cols.min(self.cols.saturating_sub(1));
+    }
+
+    /// Whether a range spans the boundary between frozen rows and scrolling rows.
+    pub fn crosses_frozen_rows(&self, r: Rect) -> bool {
+        self.frozen_rows > 0 && r.min.row < self.frozen_rows && r.max.row >= self.frozen_rows
     }
 
     pub fn cells(&self) -> &BTreeMap<Pos, Cell> {
@@ -323,7 +337,7 @@ impl Sheet {
             }
             region = next;
         }
-        if self.header && region.min.row == 0 && region.max.row > 0 {
+        if self.crosses_frozen_rows(region) {
             return None;
         }
         self.install_merge(region);
@@ -332,7 +346,7 @@ impl Sheet {
 
     /// Adds a merged area saved with the table, without changing its cells.
     pub fn add_merge(&mut self, r: Rect) {
-        if r.is_single() || (self.header && r.min.row == 0 && r.max.row > 0) {
+        if r.is_single() || self.crosses_frozen_rows(r) {
             return;
         }
         let top = self.cells.get(&r.min).cloned().unwrap_or_default();
@@ -550,6 +564,8 @@ impl Sheet {
         } else {
             self.rows = resize(self.rows, START_ROWS, MAX_ROWS);
         }
+        self.frozen_rows = self.frozen_rows.min(self.rows.saturating_sub(1));
+        self.frozen_cols = self.frozen_cols.min(self.cols.saturating_sub(1));
         self.rebuild_wraps();
         self.grow();
     }
@@ -568,8 +584,11 @@ impl Sheet {
             return None;
         }
         let mut r = self.trim(r);
-        if self.header && r.min.row == 0 {
-            r.min.row = 1;
+        if self.frozen_rows > 0 && r.min.row < self.frozen_rows {
+            r.min.row = self.frozen_rows;
+        }
+        if r.min.row > r.max.row {
+            return None;
         }
         let filled = self.filled(r);
         r.max.row = (filled.iter().filter(|p| !self.input(**p).is_empty()))
@@ -596,7 +615,7 @@ impl Sheet {
         if self.overlaps_merge(Rect::cell(at)) {
             return None;
         }
-        let first = u32::from(self.header);
+        let first = self.frozen_rows;
         let sortable = |row: u32| {
             let p = Pos::new(at.col, row);
             !self.input(p).is_empty() && !self.is_total(p)

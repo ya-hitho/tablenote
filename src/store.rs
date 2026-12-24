@@ -70,6 +70,14 @@ impl Doc {
     }
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 /// A table as written to disk.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Saved {
@@ -77,7 +85,13 @@ pub struct Saved {
     pub modified: i64,
     #[serde(default)]
     pub pinned: bool,
+    /// Old files wrote whether the first row was kept; read it as one frozen row.
+    #[serde(default, skip_serializing_if = "is_false")]
     header: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    frozen_rows: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    frozen_cols: u32,
     widths: Vec<(u32, f32)>,
     #[serde(default)]
     heights: Vec<(u32, f32)>,
@@ -92,7 +106,9 @@ impl Saved {
             title: doc.title.clone(),
             modified: doc.modified,
             pinned: doc.pinned,
-            header: doc.sheet.header,
+            header: false,
+            frozen_rows: doc.sheet.frozen_rows,
+            frozen_cols: doc.sheet.frozen_cols,
             widths: doc.sheet.widths().iter().map(|(c, w)| (*c, *w)).collect(),
             heights: doc.sheet.heights().iter().map(|(r, h)| (*r, *h)).collect(),
             merges: doc
@@ -120,7 +136,12 @@ impl Saved {
 
     pub fn sheet(self) -> Sheet {
         let mut sheet = Sheet::default();
-        sheet.header = self.header;
+        let rows = if self.frozen_rows == 0 && self.header {
+            1
+        } else {
+            self.frozen_rows
+        };
+        sheet.set_freeze(rows, self.frozen_cols);
         for (col, w) in self.widths {
             sheet.set_width(col, w);
         }

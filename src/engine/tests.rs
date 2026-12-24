@@ -619,7 +619,7 @@ fn sorting_moves_whole_rows_and_leaves_headers_and_totals() {
         ("A5", "Total"),
         ("B5", "=SUM(B2:B4)"),
     ]);
-    s.header = true;
+    s.set_freeze(1, 0);
     let region = s.sort_region(pos("B3")).unwrap();
     assert_eq!(region, rect("A2:C4"));
     s.sort(region, 1, false, calc(&s).values());
@@ -631,6 +631,44 @@ fn sorting_moves_whole_rows_and_leaves_headers_and_totals() {
     assert_eq!(col("A"), ["Stove", "Lamp", "Tent", "Total"]);
     assert_eq!(col("B"), ["45", "120", "300", "465"]);
     assert_eq!(col("C")[..3], ["90", "240", "600"]);
+}
+
+#[test]
+fn freezing_clamps_and_keeps_frozen_rows_out_of_sorts_and_merges() {
+    let mut s = sheet(&[
+        ("A1", "Report"),
+        ("A2", "Name"),
+        ("B2", "Cost"),
+        ("A3", "Tent"),
+        ("B3", "300"),
+        ("A4", "Stove"),
+        ("B4", "45"),
+        ("A5", "Lamp"),
+        ("B5", "120"),
+    ]);
+    s.set_freeze(2, 1);
+    assert_eq!((s.frozen_rows, s.frozen_cols), (2, 1));
+    let region = s.sort_region(pos("B3")).unwrap();
+    assert_eq!(region, rect("A3:B5"));
+    assert_eq!(s.sort_within(rect("A1:B5")), Some(rect("A3:B5")));
+    assert_eq!(s.sort_within(rect("A1:B2")), None);
+    s.sort(region, 1, false, calc(&s).values());
+    assert_eq!(shown(&s, "A1"), "Report");
+    assert_eq!(shown(&s, "A2"), "Name");
+    assert_eq!(shown(&s, "A3"), "Stove");
+    assert_eq!(shown(&s, "A4"), "Lamp");
+    assert_eq!(shown(&s, "A5"), "Tent");
+
+    let mut m = Sheet::default();
+    m.enter(pos("A1"), "a");
+    m.enter(pos("A2"), "b");
+    m.enter(pos("A3"), "c");
+    m.set_freeze(2, 0);
+    assert!(m.merge(rect("A2:A3")).is_none());
+    assert!(m.merges().is_empty());
+    assert_eq!(m.merge(rect("A1:A2")), Some(rect("A1:A2")));
+    m.set_freeze(999, 999);
+    assert_eq!((m.frozen_rows, m.frozen_cols), (m.rows() - 1, m.cols() - 1));
 }
 
 #[test]

@@ -8,7 +8,7 @@ const DAY: i64 = 24 * 60 * MINUTE;
 
 fn build(rows: &[&[&str]], widths: &[f32]) -> Sheet {
     let mut s = Sheet::default();
-    s.header = true;
+    s.set_freeze(1, 0);
     for (r, row) in rows.iter().enumerate() {
         for (c, input) in row.iter().enumerate().filter(|(_, i)| !i.is_empty()) {
             s.enter(Pos::new(c as u32, r as u32), input);

@@ -3,7 +3,7 @@
 //!
 //! Each page is rasterized by Rune's offscreen renderer at 192 dpi (two pixels per UI unit) and
 //! placed on a custom PDF page sized to the rows on it. Tall tables split between rows, repeating
-//! the frozen first row, and wide tables scale down to fit the page width limit.
+//! the frozen rows, and wide tables scale down to fit the page width limit.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -203,22 +203,30 @@ fn layout(sheet: &Sheet, calc: &Calc, cols: u32, rows: u32) -> Vec<Page> {
     let width_scale = (max_content_pt / (total_w * PT_PER_UI)).min(1.0);
     let base_pt_per_ui = PT_PER_UI * width_scale;
 
-    let repeated = sheet.header
-        && rows > 1
+    let frozen = sheet.frozen_rows.min(rows);
+    let repeated = frozen > 0
+        && rows > frozen
         && !sheet
             .merges()
             .values()
-            .any(|m| m.min.row == 0 && m.max.row > 0);
-    let header_h = heights.first().copied().unwrap_or(0.0);
+            .any(|m| m.min.row < frozen && m.max.row >= frozen);
+    let header_h: f32 = (0..frozen)
+        .map(|r| heights[r as usize])
+        .sum();
     let capacity = if repeated {
-        (max_content_pt / base_pt_per_ui - header_h).max(heights.get(1).copied().unwrap_or(DEFAULT_ROW_HEIGHT))
+        (max_content_pt / base_pt_per_ui - header_h).max(
+            heights
+                .get(frozen as usize)
+                .copied()
+                .unwrap_or(DEFAULT_ROW_HEIGHT),
+        )
     } else {
         max_content_pt / base_pt_per_ui
     };
 
     // Consecutive rows linked by a merged area stay on the same page.
     let merges: Vec<Rect> = sheet.merges().values().copied().collect();
-    let start = if repeated { 1 } else { 0 };
+    let start = if repeated { frozen } else { 0 };
     let mut blocks: Vec<(u32, u32, f32)> = Vec::new();
     let mut r = start;
     while r < rows {
@@ -243,15 +251,16 @@ fn layout(sheet: &Sheet, calc: &Calc, cols: u32, rows: u32) -> Vec<Page> {
     let mut groups: Vec<Vec<u32>> = Vec::new();
     let mut current: Vec<u32> = Vec::new();
     let mut data_h = 0.0;
+    let frozen_row = |q: u32| repeated && q < frozen;
     if repeated {
-        current.push(0);
+        current.extend(0..frozen);
     }
     for (first, last, block_h) in blocks {
-        let has_data = current.iter().any(|&q| !(repeated && q == 0));
+        let has_data = current.iter().any(|&q| !frozen_row(q));
         if has_data && data_h + block_h > capacity {
             groups.push(std::mem::take(&mut current));
             if repeated {
-                current.push(0);
+                current.extend(0..frozen);
             }
             data_h = 0.0;
         }
@@ -260,7 +269,7 @@ fn layout(sheet: &Sheet, calc: &Calc, cols: u32, rows: u32) -> Vec<Page> {
         }
         data_h += block_h;
     }
-    if current.iter().any(|&q| !(repeated && q == 0)) || groups.is_empty() {
+    if current.iter().any(|&q| !frozen_row(q)) || groups.is_empty() {
         groups.push(current);
     }
 
@@ -958,7 +967,7 @@ mod tests {
 
     fn sample() -> Sheet {
         let mut sheet = Sheet::default();
-        sheet.header = true;
+        sheet.set_freeze(1, 0);
         sheet.set_width(0, 160.0);
         sheet.set_width(1, 120.0);
         sheet.enter(Pos::new(0, 0), "Item");
@@ -1015,7 +1024,7 @@ mod tests {
     #[test]
     fn tall_tables_split_rows_and_repeat_header() {
         let mut sheet = Sheet::default();
-        sheet.header = true;
+        sheet.set_freeze(1, 0);
         sheet.enter(Pos::new(0, 0), "Header");
         for r in 1..80 {
             sheet.enter(Pos::new(0, r), &format!("row {r}"));
@@ -1044,6 +1053,32 @@ mod tests {
                 page.height_pt,
                 page.pixels.1 as f32 * PT_PER_PIXEL + 2.0 * page.pad_pt
             );
+        }
+    }
+
+    #[test]
+    fn tall_tables_repeat_every_frozen_row() {
+        let mut sheet = Sheet::default();
+        sheet.set_freeze(2, 1);
+        sheet.enter(Pos::new(0, 0), "Title");
+        sheet.enter(Pos::new(0, 1), "Header");
+        for r in 2..90 {
+            sheet.enter(Pos::new(0, r), &format!("row {r}"));
+            sheet.enter(Pos::new(1, r), &r.to_string());
+        }
+        let mut calc = Calc::default();
+        calc.run(&sheet, now_serial());
+        let (cols, rows) = sheet.used();
+        let pages = layout(&sheet, &calc, cols, rows);
+        assert!(pages.len() >= 2, "90 rows should split, got {}", pages.len());
+        for page in &pages {
+            for label in ["Title", "Header"] {
+                assert!(
+                    page.draw.iter().any(|d| matches!(d, Draw::Label { text, .. } if text == label)),
+                    "every page repeats frozen row text {label:?}"
+                );
+            }
+            assert!(page.height_pt <= MAX_PAGE_PT + 0.01);
         }
     }
 

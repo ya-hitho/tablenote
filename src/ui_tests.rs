@@ -1192,6 +1192,165 @@ fn zoom_changes_by_five_percent_per_key_and_stays_in_range() {
     assert_eq!(w.rt.state.zoom, 100);
 }
 
+#[test]
+fn freezing_at_a_cell_keeps_rows_and_columns_in_view() {
+    let mut w = Window::blank();
+    w.click_cell("C4");
+    w.rt.update(|app, tx| {
+        assert!(app.command("freeze-at", tx));
+    });
+    w.frames(3);
+    assert_eq!(
+        (w.rt.state.sheet().frozen_rows, w.rt.state.sheet().frozen_cols),
+        (3, 2)
+    );
+    let col = |w: &Window, c: u32| w.rt.find(&format!("col-{c}")).unwrap();
+    let row = |w: &Window, r: u32| w.rt.find(&format!("row-{r}")).unwrap();
+    let (a0, a1, d) = (col(&w, 0), col(&w, 1), col(&w, 4));
+    let (r0, r2, r7) = (row(&w, 0), row(&w, 2), row(&w, 7));
+    w.rt.update(|_, tx| {
+        tx.scroll_to_instant(crate::grid::SCROLLER, 120.0, 80.0);
+    });
+    w.frames(4);
+    let scroll = w.rt.state.scroll.get();
+    assert!(scroll[0] > 50.0 && scroll[1] > 50.0, "{scroll:?}");
+    assert_eq!(col(&w, 0), a0, "first frozen column stays put");
+    assert_eq!(col(&w, 1), a1, "second frozen column stays put");
+    let moved = col(&w, 4);
+    assert!(
+        (moved.0 - (d.0 - scroll[0])).abs() < 0.5 && (moved.1 - d.1).abs() < 0.5,
+        "a scrolling column follows the horizontal offset: {moved:?} vs {d:?}"
+    );
+    assert_eq!(row(&w, 0), r0, "first frozen row stays put");
+    assert_eq!(row(&w, 2), r2, "last frozen row stays put");
+    let moved = row(&w, 7);
+    assert!(
+        (moved.1 - (r7.1 - scroll[1])).abs() < 0.5 && (moved.0 - r7.0).abs() < 0.5,
+        "a scrolling row follows the vertical offset: {moved:?} vs {r7:?}"
+    );
+
+    // Clicks map to the right cell in the frozen corner and in the scrolled body.
+    w.click_cell("A2");
+    assert_eq!(w.selected(), "A2");
+    w.click_cell("D10");
+    assert_eq!(w.selected(), "D10");
+}
+
+#[test]
+fn fill_handles_show_in_every_frozen_pane() {
+    let mut w = Window::blank();
+    w.click_cell("C4");
+    w.rt.update(|app, tx| {
+        assert!(app.command("freeze-at", tx));
+    });
+    w.frames(3);
+    for (cell, split) in [
+        ("B2", false),
+        ("B3", true),
+        ("D3", true),
+        ("B4", false),
+        ("D4", false),
+    ] {
+        w.click_cell(cell);
+        assert_eq!(w.selected(), cell);
+        assert!(w.rt.find("fill-handle").is_some(), "{cell} has a handle top");
+        assert_eq!(
+            w.rt.find("fill-handle-below").is_some(),
+            split,
+            "{cell} handle split across the freeze boundary"
+        );
+    }
+    // The handle in the frozen top-left corner fills down into the scrolling body.
+    w.click_cell("A1");
+    w.keys("1\n");
+    w.click_cell("A1");
+    let handle = w.rt.find("fill-handle").unwrap();
+    w.drag(handle, w.at("A4"));
+    assert_eq!(
+        (w.input("A2"), w.input("A3"), w.input("A4")),
+        ("1", "1", "1")
+    );
+}
+
+#[test]
+fn header_menus_and_more_menu_set_and_clear_freezes() {
+    let mut w = Window::blank();
+    // Right-clicking a row header freezes through that row.
+    let (x, y) = w.rt.find("row-1").unwrap();
+    w.rt.secondary_down(x, y);
+    w.rt.secondary_up(x, y);
+    w.frames(2);
+    if rune::popup_menu_supported() {
+        w.rt.resolve_popup(Some("freeze-rows:2")).unwrap();
+    } else {
+        w.click("menu-item-freeze-rows:2");
+    }
+    w.frames(2);
+    assert_eq!(
+        (w.rt.state.sheet().frozen_rows, w.rt.state.sheet().frozen_cols),
+        (2, 0)
+    );
+
+    // Right-clicking a column header freezes through that column, keeping the frozen rows.
+    let (x, y) = w.rt.find("col-1").unwrap();
+    w.rt.secondary_down(x, y);
+    w.rt.secondary_up(x, y);
+    w.frames(2);
+    if rune::popup_menu_supported() {
+        w.rt.resolve_popup(Some("freeze-cols:2")).unwrap();
+    } else {
+        w.click("menu-item-freeze-cols:2");
+    }
+    w.frames(2);
+    assert_eq!(
+        (w.rt.state.sheet().frozen_rows, w.rt.state.sheet().frozen_cols),
+        (2, 2)
+    );
+
+    let pick_more = |w: &mut Window, id: &str| {
+        w.click("more");
+        w.rt.resolve_popup(Some(id)).unwrap();
+        w.frames(2);
+    };
+    pick_more(&mut w, "freeze-top-row");
+    assert_eq!(
+        (w.rt.state.sheet().frozen_rows, w.rt.state.sheet().frozen_cols),
+        (1, 0)
+    );
+    pick_more(&mut w, "freeze-first-column");
+    assert_eq!(
+        (w.rt.state.sheet().frozen_rows, w.rt.state.sheet().frozen_cols),
+        (0, 1)
+    );
+    pick_more(&mut w, "unfreeze");
+    assert_eq!(
+        (w.rt.state.sheet().frozen_rows, w.rt.state.sheet().frozen_cols),
+        (0, 0)
+    );
+}
+
+#[test]
+fn freeze_state_saves_and_an_old_header_loads_as_one_frozen_row() {
+    let mut w = Window::blank();
+    w.click_cell("C4");
+    w.rt.update(|app, tx| {
+        assert!(app.command("freeze-at", tx));
+    });
+    w.frames(2);
+    let saved = store::Saved::of(w.rt.state.doc()).json();
+    let back = store::Saved::parse(&saved).unwrap().sheet();
+    assert_eq!((back.frozen_rows, back.frozen_cols), (3, 2));
+    w.cmd('z');
+    assert_eq!(
+        (w.rt.state.sheet().frozen_rows, w.rt.state.sheet().frozen_cols),
+        (0, 0)
+    );
+
+    let old = r#"{"title":"Old","modified":1,"pinned":false,"header":true,"widths":[],"cells":[]}"#;
+    let back = store::Saved::parse(old).unwrap().sheet();
+    assert_eq!((back.frozen_rows, back.frozen_cols), (1, 0));
+}
+
 #[cfg(unix)]
 #[test]
 fn an_agent_can_pick_a_date_style() {
@@ -1499,7 +1658,7 @@ fn import_spreadsheet_dialog_accepts_workbook_formats_and_csv() {
     w.frames(4);
     assert_eq!(w.rt.state.docs.len(), before + 4);
     assert_eq!(w.rt.state.doc().title, "Orçamento");
-    assert!(w.rt.state.sheet().header);
+    assert_eq!((w.rt.state.sheet().frozen_rows, w.rt.state.sheet().frozen_cols), (1, 0));
     assert_eq!(w.input("B3"), "=SUM(B2:B2)*2");
     assert_eq!(w.shown("B3"), "9");
 
@@ -1516,7 +1675,7 @@ fn import_spreadsheet_dialog_accepts_workbook_formats_and_csv() {
     assert_eq!(w.rt.state.docs.len(), before + 5);
     assert_eq!(w.rt.state.doc().title, "budget");
     assert_eq!((w.input("A1"), w.input("B2")), ("Item", "12000"));
-    assert!(w.rt.state.sheet().header);
+    assert_eq!((w.rt.state.sheet().frozen_rows, w.rt.state.sheet().frozen_cols), (1, 0));
 
     let ods = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/workbook.ods");
     w.rt.update(|app, tx| {
@@ -1529,7 +1688,7 @@ fn import_spreadsheet_dialog_accepts_workbook_formats_and_csv() {
     assert_eq!(w.rt.state.doc().title, "Orçamento");
     assert_eq!(w.input("B3"), "=SUM(B2:B2)*2");
     assert_eq!(w.shown("B3"), "9");
-    assert!(w.rt.state.sheet().header);
+    assert_eq!((w.rt.state.sheet().frozen_rows, w.rt.state.sheet().frozen_cols), (1, 0));
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -1580,6 +1739,60 @@ mod agent {
             .unwrap();
         assert_eq!(read["rows"], json!([[money(120.0), "3", money(360.0)]]));
         assert_eq!(read["inputs"], json!({"B2": "$120", "D2": "=B2*C2"}));
+    }
+
+    #[test]
+    fn an_agent_freezes_rows_and_columns_and_honors_the_old_header_flag() {
+        let mut w = Window::blank();
+        let made = w
+            .agent("create_table", json!({
+                "title": "Frozen",
+                "rows": [["A", "B"], ["C", "D"]],
+                "frozen_rows": 2,
+                "frozen_cols": 1,
+            }))
+            .unwrap();
+        let id = made["id"].clone();
+        let read = w.agent("read_table", json!({"table": id})).unwrap();
+        assert_eq!((read["frozen_rows"].as_u64(), read["frozen_cols"].as_u64()), (Some(2), Some(1)));
+
+        w.agent("update_table", json!({"table": id, "frozen_cols": 0})).unwrap();
+        let read = w.agent("read_table", json!({"table": id})).unwrap();
+        assert_eq!((read["frozen_rows"].as_u64(), read["frozen_cols"].as_u64()), (Some(2), Some(0)));
+
+        // The old header flag maps to one frozen row; an explicit frozen_rows wins over it.
+        w.agent("update_table", json!({"table": id, "header": true})).unwrap();
+        let read = w.agent("read_table", json!({"table": id})).unwrap();
+        assert_eq!((read["frozen_rows"].as_u64(), read["header"].as_bool()), (Some(1), Some(true)));
+        w.agent("update_table", json!({"table": id, "header": false, "frozen_rows": 2})).unwrap();
+        let read = w.agent("read_table", json!({"table": id})).unwrap();
+        assert_eq!(read["frozen_rows"].as_u64(), Some(2));
+        w.agent("update_table", json!({"table": id, "header": false})).unwrap();
+        let read = w.agent("read_table", json!({"table": id})).unwrap();
+        assert_eq!((read["frozen_rows"].as_u64(), read["header"].as_bool()), (Some(0), Some(false)));
+
+        let legacy = w
+            .agent("create_table", json!({"title": "Legacy", "header": true, "rows": [["H"]]}))
+            .unwrap();
+        let read = w
+            .agent("read_table", json!({"table": legacy["id"]}))
+            .unwrap();
+        assert_eq!(
+            (read["frozen_rows"].as_u64(), read["frozen_cols"].as_u64()),
+            (Some(1), Some(0))
+        );
+        let explicit = w
+            .agent("create_table", json!({
+                "title": "Explicit",
+                "header": true,
+                "frozen_rows": 0,
+                "rows": [["H"]],
+            }))
+            .unwrap();
+        let read = w
+            .agent("read_table", json!({"table": explicit["id"]}))
+            .unwrap();
+        assert_eq!(read["frozen_rows"].as_u64(), Some(0));
     }
 
     #[test]
@@ -1887,7 +2100,7 @@ mod agent {
         for (doc, id) in w.rt.state.docs[..4].iter().zip(&ids) {
             assert_eq!(&doc.id, id);
             assert_eq!(doc.dir, Some(dir.clone()));
-            assert!(doc.sheet.header);
+            assert_eq!((doc.sheet.frozen_rows, doc.sheet.frozen_cols), (1, 0));
         }
     }
 

@@ -778,7 +778,7 @@ fn preview(app: &App, d: &Doc, open: bool) -> String {
 /// What the first cells of column A show, formulas included.
 fn grid_words(app: &App, d: &Doc, open: bool) -> Vec<String> {
     let sheet = &d.sheet;
-    let first = u32::from(sheet.header);
+    let first = sheet.frozen_rows;
     let cells: Vec<Pos> = (first..sheet.used().1.min(first + 8))
         .map(|r| Pos::new(0, r))
         .collect();
