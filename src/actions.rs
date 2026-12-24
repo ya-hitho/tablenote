@@ -89,7 +89,8 @@ impl App {
                 ('e', true) => "export",
                 ('z', false) => "undo",
                 ('z', true) | ('y', _) => "redo",
-                ('c', _) => "copy",
+                ('c', true) => "copy-values",
+                ('c', false) => "copy",
                 ('x', _) => "cut",
                 ('b', _) => "bold",
                 ('i', _) => "italic",
@@ -194,6 +195,7 @@ impl App {
             "new" => self.new_doc("", Default::default(), tx),
             "undo" | "redo" => self.undo(tx, id == "redo"),
             "copy" | "cut" => self.copy(id == "cut", tx),
+            "copy-values" => self.copy_values(tx),
             "paste" => tx.request_paste(),
             "clear" => self.change(tx, |s| s.clear(r)),
             "clear-style" => self.change(tx, |s| s.restyle(r, |st| *st = Style::default())),
@@ -528,6 +530,18 @@ impl App {
             merges,
             cut,
         });
+    }
+
+    /// Copies the selection's raw values without cell formatting or formulas.
+    fn copy_values(&mut self, tx: &mut Tx) {
+        let rect = self.sheet().trim(self.sel().rect());
+        let rows = (rect.min.row..=rect.max.row).map(|r| {
+            (rect.min.col..=rect.max.col)
+                .map(|c| crate::engine::value::raw(&self.calc.value(Pos::new(c, r))))
+                .collect()
+        });
+        tx.copy(delimited::write(rows, '\t'));
+        self.clip = None;
     }
 
     pub fn paste(&mut self, text: &str, tx: &mut Tx) {
@@ -895,6 +909,7 @@ fn cell_menu_with(app: &App, freeze: bool) -> PopupMenu {
         &[
             ("cut", "Cut"),
             ("copy", "Copy"),
+            ("copy-values", "Copy Values"),
             ("paste", "Paste"),
             ("", ""),
             ("row-above", "Insert Row Above"),

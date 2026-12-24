@@ -17,6 +17,7 @@ fn money(n: f64) -> String {
 
 struct Window {
     rt: Runtime<App>,
+    clipboard: rune::clipboard::MemoryClipboard,
 }
 
 fn pos(name: &str) -> Pos {
@@ -32,8 +33,9 @@ impl Window {
     fn open() -> Self {
         let app = crate::build(|| App::with(Prefs::memory()));
         let mut rt = app.headless_runtime((1180.0, 760.0), Env::new(false, 2.0));
-        rt.use_clipboard(&rune::clipboard::memory());
-        let mut w = Self { rt };
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let mut w = Self { rt, clipboard };
         w.frames(3);
         w
     }
@@ -232,6 +234,41 @@ fn a_copied_formula_follows_its_new_place_and_a_cut_one_does_not() {
     w.cmd('v');
     w.frames(2);
     assert_eq!((w.input("C2"), w.input("E5")), ("", "=A2+$B$1"));
+}
+
+#[test]
+fn copy_values_copies_raw_unformatted_results_and_respects_selection() {
+    let mut w = Window::blank();
+    w.keys("Item\tAmount\tShare\nTea\t$4.50\t25%\nTotal\t=SUM(B2:B2)\t=B2*2\n");
+    w.drag(w.at("B2"), w.at("C3"));
+    let (x, y) = w.at("B2");
+    w.rt.pointer_move(x, y);
+    w.rt.secondary_down(x, y);
+    w.rt.secondary_up(x, y);
+    w.frames(2);
+    if rune::popup_menu_supported() {
+        w.rt.resolve_popup(Some("copy-values")).unwrap();
+    } else {
+        w.click("menu-item-copy-values");
+    }
+    w.frames(2);
+    assert_eq!(
+        w.clipboard.text().as_deref().map(String::as_str),
+        Some("4.5\t0.25\n4.5\t9")
+    );
+    assert!(w.rt.state.clip.is_none());
+
+    w.click_cell("B3");
+    w.press(
+        Key::Command('c'),
+        Mods { shift: true, ..Mods::CMD },
+    );
+    w.frames(2);
+    assert_eq!(
+        w.clipboard.text().as_deref().map(String::as_str),
+        Some("4.5")
+    );
+    assert!(w.rt.state.clip.is_none());
 }
 
 #[test]

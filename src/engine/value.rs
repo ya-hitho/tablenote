@@ -456,6 +456,19 @@ fn blocks(ns: &[f64]) -> String {
         .collect()
 }
 
+/// The value without its cell format: numbers in plain dot-decimal form, formulas as their
+/// calculated result.
+pub fn raw(v: &Value) -> String {
+    match v {
+        Value::Empty => String::new(),
+        Value::Num(n) => general(*n, 15),
+        Value::Text(s) => s.to_string(),
+        Value::Bool(b) => (if *b { "TRUE" } else { "FALSE" }).into(),
+        Value::Err(e) => e.text().into(),
+        Value::Spark(ns) => blocks(ns),
+    }
+}
+
 /// The value as its cell shows it.
 pub fn display(v: &Value, format: Format, decimals: Option<u8>) -> String {
     display_with_date(v, format, decimals, DateStyle::default())
