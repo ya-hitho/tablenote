@@ -15,6 +15,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+calamine = "0.40.0"
 rune = { git = "https://github.com/anomalyco/rune", rev = "22b484a2f18bfcabee83166f44f3e084381db019", features = ["native-file-dialog"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

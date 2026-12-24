@@ -37,7 +37,7 @@ pub fn instructions() -> String {
          inside its cell; there are no charts or formulas that read other tables. Use \
          merge_cells and unmerge_cells for merged areas, and format_cells with wrap for wrapped \
          text. export_pdf opens the save dialog for the person to choose where to save a PDF. \
-         Functions: {}.",
+         import_xlsx adds a new table for every worksheet of an Excel workbook. Functions: {}.",
         names.join(", ")
     )
 }
@@ -225,6 +225,16 @@ pub fn tools() -> Vec<Json> {
                 "table": table,
             }),
         ),
+        tool(
+            "import_xlsx",
+            "Import every worksheet from an absolute local .xlsx path into new tables. Returns \
+             table IDs in sheet order and any formula warnings.",
+            false,
+            &["path"],
+            json!({
+                "path": {"type": "string", "description": "Absolute path to a local .xlsx file."},
+            }),
+        ),
     ]
 }
 
@@ -329,6 +339,12 @@ struct Export {
     table: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportXlsx {
+    path: String,
+}
+
 /// Runs one tool.
 pub fn call(app: &mut App, tool: &str, args: Json, tx: &mut Tx) -> Reply {
     match tool {
@@ -347,6 +363,7 @@ pub fn call(app: &mut App, tool: &str, args: Json, tx: &mut Tx) -> Reply {
         "export_pdf" => {
             Err("export_pdf asks the person where to save, so it runs asynchronously.".into())
         }
+        "import_xlsx" => import_xlsx(app, from(args)?, tx),
         _ => Err(format!("There is no tool named {tool}.")),
     }
 }
@@ -391,6 +408,18 @@ pub fn call_or_wait(
 
 fn from<T: DeserializeOwned>(args: Json) -> Result<T, String> {
     serde_json::from_value(args).map_err(|e| e.to_string())
+}
+
+fn import_xlsx(app: &mut App, a: ImportXlsx, tx: &mut Tx) -> Reply {
+    let path = std::path::PathBuf::from(a.path);
+    if !path.is_absolute() || !crate::excel::is_xlsx(&path) {
+        return Err("An absolute .xlsx path is required.".into());
+    }
+    not_typing(app, app.open)?;
+    let book = crate::excel::read(&path)?;
+    let warning = book.warning();
+    let ids = book.insert(app, tx);
+    Ok(json!({"tables": ids, "warning": warning}))
 }
 
 /// The index of a table. Names repeat, so only an id will do.

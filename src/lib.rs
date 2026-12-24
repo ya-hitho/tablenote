@@ -10,6 +10,8 @@ mod app;
 mod connect;
 mod edit;
 mod engine;
+#[cfg(not(target_arch = "wasm32"))]
+mod excel;
 mod grid;
 #[cfg(unix)]
 mod mcp;
@@ -87,7 +89,7 @@ fn menus() -> Vec<MenuItem<App>> {
     }
     let items = vec![
         item!("File", "New Table", "new", "cmd+n"),
-        item!("File", "Import CSV…", "import", "cmd+o"),
+        item!("File", "Import Spreadsheet…", "import", "cmd+o"),
         item!("File", "Export PDF…", "export-pdf"),
         item!("File", "Export CSV…", "export", "cmd+shift+e"),
         MenuItem::separator().menu("File"),

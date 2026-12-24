@@ -12,7 +12,7 @@ tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](h
 - Column widths and row heights resize by dragging their header edge, including every selected column or row at once. Double-click a column edge to fit its contents or a row edge to reset its height.
 - View zoom from 50% to 200% in 5% steps with `Ctrl+=`, `Ctrl+-` and `Ctrl+0`. Zoom scales cells only; the column and row headers keep their size.
 - Sorting, filling, and undo.
-- CSV import and export.
+- CSV import and export, and Excel workbook (`.xlsx`) import with one table per worksheet.
 - PDF export from the File menu or the More menu. The page size follows the table's content. Each page uses white paper with cell styles, wrapped and merged cells, and light gridlines. Tall tables split between rows and repeat the frozen first row on every page. Wide tables scale down to fit the 20 inch page width limit. The save dialog lets you choose the file name and location.
 - Multiple directories at once: keep tables in the local default, any number of local folders or mounted cloud drives such as Dropbox, Nextcloud, ownCloud, Google Drive, pCloudDrive or Proton Drive, and any rclone remote configured on Linux (Google Drive, OneDrive, Dropbox, SFTP, S3 and others). Selecting a directory from the storage menu shows only that directory's tables and sets where new tables go. Each table belongs to one directory. In the directory list, hovering an added local directory or remote shows a small remove icon; removing it forgets the directory and its tables in tablenote without deleting the directory or its files. Hovering **Add Remote Directory** opens the configured rclone remotes in a list to the right.
 - Move or copy any table to another directory from its list context menu or the More menu. Moving the open table follows it to the new directory; copying creates a separate table there. Tables in other directories stay hidden until that directory is selected.
@@ -20,6 +20,14 @@ tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](h
 - A built-in MCP server, so you can modify tables from Claude Code, Codex or another MCP client.
 
 tablenote is written in Rust with [Rune](https://github.com/anomalyco/rune).
+
+## Importing spreadsheets
+
+Use **File → Import Spreadsheet…** or `Ctrl+O` to pick an `.xlsx`, `.csv`, `.tsv` or `.txt` file. Import errors appear in a dialog with the file path and reason.
+
+For an Excel workbook, every worksheet, including hidden worksheets, becomes its own new table named after the worksheet tab. The tables are saved in the currently selected directory, the first worksheet opens, the first row stays in view as the table header, and the original `.xlsx` file is left unchanged.
+
+Supported formulas import as live formulas and recalculate in tablenote. Unsupported formulas, including cross-sheet references, import the workbook's cached result when present, otherwise the formula stays as plain text, and a warning reports how many cells were replaced or kept as text. Importing carries cell values, dates, booleans, and basic formatting such as bold, italic, alignment, and percent formats. Merged cells, column widths, row heights, charts, and conditional formatting are not imported. Workbooks with populated cells beyond 100,000 rows or 702 columns are rejected. Legacy `.xls` and macro-enabled `.xlsm` files are unsupported.
 
 <p align="center">
 <picture>
@@ -87,11 +95,12 @@ Or put this under `mcp.servers` in `opencode.json`:
 }
 ```
 
-Then ask for something like "Make a table comparing these three quotes". tablenote opens by itself if it is closed. The MCP `export_pdf` tool exports a table as a PDF and always opens the save dialog so you choose where to save it.
+Then ask for something like "Make a table comparing these three quotes". tablenote opens by itself if it is closed. The MCP `export_pdf` tool exports a table as a PDF and always opens the save dialog so you choose where to save it. The MCP `import_xlsx` tool takes an absolute local `.xlsx` path, adds a new table for each worksheet in the selected directory, and returns the new table IDs and any formula warning.
 
 ## Credits
 
 - [Taylor Otwell](https://github.com/taylorotwell) made [Tables](https://github.com/taylorotwell/tables), the original macOS app and design that tablenote ports to Linux.
+- [LenonCalsavara](https://github.com/LenonCalsavara) made [tables-linux](https://github.com/LenonCalsavara/tables-linux), whose XLSX importer in `src/excel.rs` is adapted here for workbook import.
 - [Anomaly](https://github.com/anomalyco) made [Rune](https://github.com/anomalyco/rune), the native UI framework tablenote is built with.
 - [Tailwind CSS](https://tailwindcss.com) provides the default colour palette used for cell colours.
 - tablenote also uses [Rust](https://www.rust-lang.org), [serde](https://serde.rs), [rclone](https://rclone.org), [Nuxt](https://nuxt.com), [Vue.js](https://vuejs.org) and [vgpu](https://www.npmjs.com/package/vgpu).

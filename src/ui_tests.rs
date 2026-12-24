@@ -1466,6 +1466,51 @@ fn export_pdf_asks_for_a_path_and_writes_the_pdf() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn import_spreadsheet_dialog_accepts_xlsx_and_csv() {
+    let mut w = Window::blank();
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/workbook.xlsx");
+    let before = w.rt.state.docs.len();
+    w.rt.update(|app, tx| {
+        assert!(app.command("import", tx));
+    });
+    w.frames(2);
+    let (kind, options) = w.rt.file_dialog().expect("the open dialog appears");
+    assert_eq!(kind, rune::FileDialogKind::Open);
+    assert_eq!(options.title, "Import Spreadsheet");
+    assert_eq!(
+        options.filters,
+        vec![(
+            "Spreadsheets".into(),
+            vec!["xlsx".into(), "csv".into(), "tsv".into(), "txt".into()]
+        )]
+    );
+    w.rt.resolve_file_dialog(Some(src)).unwrap();
+    w.frames(4);
+    assert_eq!(w.rt.state.docs.len(), before + 4);
+    assert_eq!(w.rt.state.doc().title, "Orçamento");
+    assert!(w.rt.state.sheet().header);
+    assert_eq!(w.input("B3"), "=SUM(B2:B2)*2");
+    assert_eq!(w.shown("B3"), "9");
+
+    let dir = std::env::temp_dir().join(format!("tablenote-import-csv-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let csv = dir.join("budget.csv");
+    std::fs::write(&csv, "Item,Cost\nTea,12000\n").unwrap();
+    w.rt.update(|app, tx| {
+        app.command("import", tx);
+    });
+    w.frames(2);
+    w.rt.resolve_file_dialog(Some(csv)).unwrap();
+    w.frames(4);
+    assert_eq!(w.rt.state.docs.len(), before + 5);
+    assert_eq!(w.rt.state.doc().title, "budget");
+    assert_eq!((w.input("A1"), w.input("B2")), ("Item", "12000"));
+    assert!(w.rt.state.sheet().header);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn an_empty_table_does_not_open_the_pdf_dialog() {
     let mut w = Window::blank();
@@ -1770,6 +1815,81 @@ mod agent {
         let error = immediate.lock().unwrap().take().unwrap().unwrap_err();
         assert!(error.contains("empty"), "{error}");
         assert!(empty.rt.file_dialog().is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_agent_imports_a_workbook_into_the_selected_directory() {
+        let mut w = Window::blank();
+        let dir = PathBuf::from(format!(
+            "/tmp/tablenote-xlsx-import-{}",
+            std::process::id()
+        ));
+        w.rt.update(|app, tx| {
+            app.add_directory(dir.clone(), tx);
+            assert!(app.select_directory(Some(dir.clone()), tx));
+        });
+        w.frames(2);
+        let before = w.rt.state.docs.len();
+        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/workbook.xlsx");
+        let imported = w
+            .agent("import_xlsx", json!({"path": src}))
+            .unwrap();
+        assert!(
+            imported["warning"]
+                .as_str()
+                .unwrap()
+                .contains("1 replaced")
+        );
+        assert!(
+            imported["warning"]
+                .as_str()
+                .unwrap()
+                .contains("1 without results")
+        );
+        let ids: Vec<String> = imported["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(ids.len(), 4);
+        assert_eq!(w.rt.state.docs.len(), before + 4);
+        assert_eq!(w.rt.state.doc().id, ids[0]);
+        assert_eq!(w.rt.state.doc().title, "Orçamento");
+        let titles: Vec<&str> = w.rt.state.docs[..4]
+            .iter()
+            .map(|d| d.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Orçamento", "Resumo", "Hidden", "Empty"]);
+        for (doc, id) in w.rt.state.docs[..4].iter().zip(&ids) {
+            assert_eq!(&doc.id, id);
+            assert_eq!(doc.dir, Some(dir.clone()));
+            assert!(doc.sheet.header);
+        }
+    }
+
+    #[test]
+    fn failed_workbook_import_adds_no_tables() {
+        let mut w = Window::blank();
+        let before = w.rt.state.docs.len();
+        assert!(
+            w.agent("import_xlsx", json!({"path": "relative.xlsx"}))
+                .unwrap_err()
+                .contains("absolute .xlsx")
+        );
+        assert!(
+            w.agent("import_xlsx", json!({"path": "/tmp/not-a-workbook.csv"}))
+                .unwrap_err()
+                .contains("absolute .xlsx")
+        );
+        let dir = std::env::temp_dir().join(format!("tablenote-xlsx-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad = dir.join("bad.xlsx");
+        std::fs::write(&bad, b"not a workbook").unwrap();
+        assert!(w.agent("import_xlsx", json!({"path": bad})).is_err());
+        assert!(w.agent("import_xlsx", json!({"path": dir.join("missing.xlsx")})).is_err());
+        assert_eq!(w.rt.state.docs.len(), before);
         std::fs::remove_dir_all(&dir).ok();
     }
 
