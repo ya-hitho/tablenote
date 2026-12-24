@@ -12,7 +12,7 @@ use rune_kit::{Kit, ScrollBar};
 use crate::actions;
 use crate::app::{App, Hold};
 use crate::edit::Place;
-use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Value, col_name, parse, value};
+use crate::engine::{Format, HAlign, Pos, Rect, Sheet, Tint, Value, col_name, parse, value};
 use crate::money::Money;
 use crate::theme::{Theme, cell_font, font, text_width as base_text_width};
 
@@ -858,6 +858,17 @@ fn grid_line(app: &App, t: &Theme) -> Color {
     }
 }
 
+/// Grid ruling over a cell's fill, light or dark enough to stand out against that fill.
+fn grid_ink_on_fill(t: &Theme, fill: Tint) -> Color {
+    let c = t.fill(fill);
+    let light = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    if light > 0.18 {
+        Color::BLACK.alpha(0.16)
+    } else {
+        Color::WHITE.alpha(0.10)
+    }
+}
+
 fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     let sheet = app.sheet();
     let (fr, fc) = (sheet.frozen_rows, sheet.frozen_cols);
@@ -872,10 +883,13 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     let line = grid_hair(app, hair);
     let ink = grid_line(app, t);
     let mut out = Vec::new();
+    let mut fills = Vec::new();
+    let mut lines = Vec::new();
+    let mut fill_borders = Vec::new();
     let mut borders = Vec::new();
 
     for row in layer.rows.0..layer.rows.1 {
-        out.push(
+        lines.push(
             el().absolute(x0, layer.y(app, row + 1) - line)
                 .size(x1 - x0, line)
                 .fill(ink),
@@ -884,7 +898,7 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     let mut x = x0;
     for c in cols.0..cols.1 {
         x += col_w(app, c);
-        out.push(el().absolute(x - line, y0).size(line, y1 - y0).fill(ink));
+        lines.push(el().absolute(x - line, y0).size(line, y1 - y0).fill(ink));
     }
 
     let editing = app.editing.as_ref().map(|e| e.pos);
@@ -902,11 +916,20 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
             let y = layer.y(app, p.row);
             let h = row_height(app, p.row);
             if let Some(tint) = cell.style.fill {
-                out.push(
+                fills.push(
                     el().absolute(x - hair, y - hair)
                         .size(w + hair, h + hair)
                         .fill(t.fill(tint)),
                 );
+                if !cell.style.bold_grid {
+                    let left = if p.col == 0 { x } else { x - line };
+                    let top = if p.row == 0 { y } else { y - line };
+                    fill_borders.push(
+                        el().absolute(left, top)
+                            .size(x + w - left, y + h - top)
+                            .border(line, grid_ink_on_fill(t, tint)),
+                    );
+                }
             }
             if cell.style.bold_grid {
                 let edge = bold_grid_hair(hair);
@@ -924,6 +947,10 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
         }
         x += w;
     }
+    // Coloured cells sit under the ruling, so their fills never hide the grid.
+    out.extend(fills);
+    out.extend(lines);
+    out.extend(fill_borders);
     if !sheet.merges().is_empty() {
         let mut merged_texts = Vec::new();
         for m in sheet.merges().values() {
@@ -940,6 +967,8 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
             let bg = style.fill.map_or(t.bg, |tint| t.fill(tint));
             let (edge, edge_ink) = if style.bold_grid {
                 (bold_grid_hair(hair), bold_grid_ink(t))
+            } else if let Some(tint) = style.fill {
+                (line, grid_ink_on_fill(t, tint))
             } else {
                 (line, ink)
             };
@@ -1821,6 +1850,27 @@ mod tests {
         assert_eq!(head_h(&app), HEAD_H);
         assert_eq!(col_w(&app, 0), app.sheet().width(0) * 0.5);
         assert_eq!(row_height(&app, 0), app.sheet().row_height(0) * 0.5);
+    }
+
+    #[test]
+    fn grid_ruling_over_coloured_cells_uses_contrasting_ink() {
+        for dark in [false, true] {
+            let t = crate::theme::theme(dark);
+            let on_black = grid_ink_on_fill(&t, crate::engine::Tint::Black);
+            assert_eq!(on_black, rune::Color::WHITE.alpha(0.10));
+            let on_white = grid_ink_on_fill(&t, crate::engine::Tint::White);
+            assert_eq!(on_white, rune::Color::BLACK.alpha(0.16));
+        }
+        let dark = crate::theme::theme(true);
+        assert_eq!(
+            grid_ink_on_fill(&dark, crate::engine::Tint::Green),
+            rune::Color::WHITE.alpha(0.10)
+        );
+        let light = crate::theme::theme(false);
+        assert_eq!(
+            grid_ink_on_fill(&light, crate::engine::Tint::Green),
+            rune::Color::BLACK.alpha(0.16)
+        );
     }
 
     #[test]
