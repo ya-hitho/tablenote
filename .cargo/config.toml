@@ -1,0 +1,10 @@
+# Keep local builds responsive on this 8-thread / 7 GB machine: four jobs leave
+# room for the desktop and avoid peak memory from compiling every crate at once.
+[build]
+jobs = 4
+
+# Link large test and release binaries with lld through clang to use less memory
+# and time than the default GNU linker.
+[target.x86_64-unknown-linux-gnu]
+linker = "clang"
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]

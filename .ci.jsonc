@@ -1,0 +1,38 @@
+{
+  // Local CI gate. The native pre-push hook (.githooks/pre-push) runs this
+  // before every push; reports land under .git/local-ci. No remote runners.
+  // The existing tree is not rustfmt-clean, so formatting is not a blocking
+  // stage. Clippy, shellcheck, tests and the Linux release build are the gate.
+  "install": "never",
+  "requireTests": true,
+  "env": {
+    "CARGO_BUILD_JOBS": "4",
+  },
+  "stages": [
+    {
+      "id": "rust:lint",
+      "kind": "lint",
+      "run": "cargo clippy --locked --all-targets -- -D warnings",
+      "timeout": "10m",
+    },
+    {
+      "id": "shell:lint",
+      "kind": "lint",
+      "run": "files=$(git ls-files '*.sh'); [ -z \"$files\" ] || shellcheck -x $files",
+      "timeout": "1m",
+      "optional": true,
+    },
+    {
+      "id": "rust:test",
+      "kind": "test",
+      "run": "cargo test --locked --all-targets",
+      "timeout": "10m",
+    },
+    {
+      "id": "rust:build",
+      "kind": "build",
+      "run": "scripts/linux-app.sh",
+      "timeout": "10m",
+    },
+  ],
+}

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Local CI gate run before every push. A failing check or build aborts the push.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+# A branch or tag deletion has no local object to verify.
+run=0
+while read -r _ local_sha _; do
+  if [ "$local_sha" != "0000000000000000000000000000000000000000" ]; then
+    run=1
+  fi
+done
+if [ "$run" -eq 0 ]; then
+  exit 0
+fi
+
+# The check reads the working tree; tracked edits would not match the pushed commit.
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "pre-push: working tree has uncommitted changes; commit or stash before pushing." >&2
+  exit 1
+fi
+
+export PATH="$HOME/.local/bin:$PATH"
+if command -v local-ci >/dev/null 2>&1; then
+  # Lower priority so a push does not starve the desktop while it rebuilds.
+  exec nice -n 10 local-ci check
+fi
+
+echo "pre-push: local-ci not found; run local-ci check manually" >&2
+exit 1

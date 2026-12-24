@@ -41,6 +41,18 @@ Replace `vulkan-radeon` with `vulkan-intel` or `vulkan-nouveau` for your GPU. Re
 
 `scripts/install-linux.sh` runs `cargo build --release --locked` with the system Rust toolchain. It installs the binary to `~/.local/bin/tablenote`, the icon to `~/.local/share/icons/hicolor/256x256/apps/tablenote.png`, and the launcher to `~/.local/share/applications/tablenote.desktop`. To package the release under `dist/linux` without installing it, run `scripts/linux-app.sh`. Run the tests with `cargo test`.
 
+### Local CI on push
+
+Enable the native pre-push gate once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+Every `git push` then runs `local-ci check` from `.githooks/pre-push` at low priority (`nice -n 10`): clippy, shellcheck, the test suite, and `scripts/linux-app.sh` to build the release under `dist/linux`. A failed stage stops the push. Reports land in `.git/local-ci/`. Run the same gate by hand with `local-ci check`.
+
+Builds keep resource use low: Cargo runs at most four jobs, dev builds carry no debug info, and clang with lld links the large binaries. Rune's dependencies are optimized once in release; this crate itself uses optimization level 0 in release so a one-file rebuild takes about 7 seconds here instead of over 30.
+
 Settings and the tables live under `~/.config/tablenote/`. You can also run tablenote headlessly from a debug build:
 
 ```bash
