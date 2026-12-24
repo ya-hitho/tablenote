@@ -231,6 +231,10 @@ impl App {
                 let on = !self.style().wrap;
                 self.restyle(tx, move |st| st.wrap = on);
             }
+            "gridlines" => {
+                let on = !self.sheet().bold_grid;
+                self.change(tx, move |s| s.bold_grid = on);
+            }
             "merge" => self.toggle_merge(tx),
             "unmerge" => {
                 let r = self.sheet().trim(self.sel().rect());

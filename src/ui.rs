@@ -1027,6 +1027,16 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                         .on_press(command("wrap")),
                 )
                 .child(
+                    icon_button(
+                        t,
+                        "gridlines",
+                        "Bold Gridlines",
+                        &icons::GRIDLINES,
+                        app.sheet().bold_grid,
+                    )
+                    .on_press(command("gridlines")),
+                )
+                .child(
                     icon_button(t, "merge", "Merge Cells", &icons::MERGE, selected_merge)
                         .on_press(command("merge")),
                 )

@@ -797,6 +797,14 @@ fn meets(layer: Layer, r: Rect) -> bool {
 /// Fills, text, ruling, selection and editor for one pane of cells. The four panes are the
 /// frozen corner, frozen rows, frozen columns and the scrolling body; when nothing is frozen
 /// only the top strip and the body draw.
+fn grid_hair(app: &App, hair: f32) -> f32 {
+    if app.sheet().bold_grid {
+        hair * 2.0
+    } else {
+        hair
+    }
+}
+
 fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     let sheet = app.sheet();
     let (fr, fc) = (sheet.frozen_rows, sheet.frozen_cols);
@@ -808,19 +816,20 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
     let cols_frozen = fc > 0 && layer.cols.0 < fc;
     let (x0, x1) = (col_x(app, cols.0), col_x(app, cols.1));
     let (y0, y1) = (layer.y(app, layer.rows.0), layer.y(app, layer.rows.1));
+    let line = grid_hair(app, hair);
     let mut out = Vec::new();
 
     for row in layer.rows.0..layer.rows.1 {
         out.push(
-            el().absolute(x0, layer.y(app, row + 1) - hair)
-                .size(x1 - x0, hair)
+            el().absolute(x0, layer.y(app, row + 1) - line)
+                .size(x1 - x0, line)
                 .fill(t.line),
         );
     }
     let mut x = x0;
     for c in cols.0..cols.1 {
         x += col_w(app, c);
-        out.push(el().absolute(x - hair, y0).size(hair, y1 - y0).fill(t.line));
+        out.push(el().absolute(x - line, y0).size(line, y1 - y0).fill(t.line));
     }
 
     let editing = app.editing.as_ref().map(|e| e.pos);
@@ -865,10 +874,10 @@ fn layer(app: &App, t: &Theme, hair: f32, layer: Layer) -> Vec<El> {
             let style = sheet.style(m.min);
             let bg = style.fill.map_or(t.bg, |tint| t.fill(tint));
             out.push(
-                el().absolute(mx - hair, my - hair)
-                    .size(mw + hair, mh + hair)
+                el().absolute(mx - line, my - line)
+                    .size(mw + line, mh + line)
                     .fill(bg)
-                    .border(hair, t.line),
+                    .border(line, t.line),
             );
             if owns_text
                 && let Some(cell) = sheet.cell(m.min)
@@ -1731,5 +1740,14 @@ mod tests {
         assert_eq!(head_h(&app), HEAD_H);
         assert_eq!(col_w(&app, 0), app.sheet().width(0) * 0.5);
         assert_eq!(row_height(&app, 0), app.sheet().row_height(0) * 0.5);
+    }
+
+    #[test]
+    fn bold_gridlines_double_cell_rule_thickness() {
+        let mut app = App::with(Prefs::memory());
+        assert_eq!(grid_hair(&app, 1.0), 1.0);
+        app.doc_mut().sheet.bold_grid = true;
+        assert_eq!(grid_hair(&app, 1.0), 2.0);
+        assert_eq!(grid_hair(&app, 0.5), 1.0);
     }
 }

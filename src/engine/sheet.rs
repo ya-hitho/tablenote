@@ -180,6 +180,8 @@ pub struct Sheet {
     /// Rows and columns kept in view at the top and left while the rest scrolls.
     pub frozen_rows: u32,
     pub frozen_cols: u32,
+    /// Draw the table's cell ruling at double thickness.
+    pub bold_grid: bool,
     cols: u32,
     rows: u32,
 }
@@ -194,6 +196,7 @@ impl Default for Sheet {
             wraps: Rc::default(),
             frozen_rows: 0,
             frozen_cols: 0,
+            bold_grid: false,
             cols: START_COLS,
             rows: START_ROWS,
         }

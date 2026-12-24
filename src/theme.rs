@@ -257,6 +257,7 @@ pub mod icons {
         CENTER r#"<path d="M3.5 5h13M6 10h8M4.5 15h11"/>"#;
         RIGHT r#"<path d="M3.5 5h13M8.5 10h8M5.5 15h11"/>"#;
         WRAP r#"<path d="M3.5 4.5h13M3.5 9h9.5a2.75 2.75 0 0 1 0 5.5H8"/><path d="M10 12l-2.5 2.5L10 17"/><path d="M3.5 15h2"/>"#;
+        GRIDLINES r#"<rect x="3" y="3" width="14" height="14" rx="2"/><path stroke-width="2.4" d="M3 8h14M3 12h14M8 3v14M12 3v14"/>"#;
         MERGE r#"<rect x="3" y="4.5" width="14" height="11" rx="2"/><path d="M6 10h8M8 8l2 2-2 2M12 8l-2 2 2 2"/>"#;
         PIN r#"<path d="M7.5 3.5h5l-.75 4.25 2.75 2.5H5.5l2.75-2.5z"/><path d="M10 10.25v6.25"/>"#;
         CONTRAST r#"<circle cx="10" cy="10" r="7"/><path d="M10 3v14"/><path d="M10 3a7 7 0 0 1 0 14z" fill="currentColor" stroke="none"/>"#;

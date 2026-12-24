@@ -313,6 +313,26 @@ fn wrapping_text_grows_the_row_and_changing_the_width_refits_it() {
 }
 
 #[test]
+fn bold_gridlines_toggle_saves_with_the_table_and_undoes() {
+    let mut w = Window::blank();
+    w.keys("Item\tCost\n");
+    assert!(!w.rt.state.sheet().bold_grid);
+    w.click("gridlines");
+    assert!(w.rt.state.sheet().bold_grid);
+    let saved = store::Saved::of(w.rt.state.doc()).json();
+    assert!(saved.contains(r#""bold_grid":true"#), "{saved}");
+    let back = store::Saved::parse(&saved).unwrap().sheet();
+    assert!(back.bold_grid);
+
+    w.click("gridlines");
+    assert!(!w.rt.state.sheet().bold_grid);
+    let saved = store::Saved::of(w.rt.state.doc()).json();
+    assert!(!saved.contains("bold_grid"), "{saved}");
+    w.cmd('z');
+    assert!(w.rt.state.sheet().bold_grid);
+}
+
+#[test]
 fn merging_cells_keeps_the_corner_and_selects_the_whole_area() {
     let mut w = Window::blank();
     w.keys("A\tB\tC\n1\t2\t3\n");

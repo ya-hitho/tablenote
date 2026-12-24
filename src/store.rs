@@ -92,6 +92,8 @@ pub struct Saved {
     frozen_rows: u32,
     #[serde(default, skip_serializing_if = "is_zero")]
     frozen_cols: u32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    bold_grid: bool,
     widths: Vec<(u32, f32)>,
     #[serde(default)]
     heights: Vec<(u32, f32)>,
@@ -109,6 +111,7 @@ impl Saved {
             header: false,
             frozen_rows: doc.sheet.frozen_rows,
             frozen_cols: doc.sheet.frozen_cols,
+            bold_grid: doc.sheet.bold_grid,
             widths: doc.sheet.widths().iter().map(|(c, w)| (*c, *w)).collect(),
             heights: doc.sheet.heights().iter().map(|(r, h)| (*r, *h)).collect(),
             merges: doc
@@ -142,6 +145,7 @@ impl Saved {
             self.frozen_rows
         };
         sheet.set_freeze(rows, self.frozen_cols);
+        sheet.bold_grid = self.bold_grid;
         for (col, w) in self.widths {
             sheet.set_width(col, w);
         }
