@@ -346,6 +346,12 @@ pub fn extent_point(sheet: &Sheet, p: Pos, anchor: Pos) -> Pos {
 
 /// Scrolls just far enough to show a cell.
 pub fn reveal(app: &mut App, p: Pos, tx: &mut Tx) {
+    reveal_axes(app, p, true, true, tx);
+}
+
+/// Scrolls just far enough to show the chosen axes of a cell. Extending a selection keeps the
+/// other axis where it was, so a whole-column selection does not jump to its last row.
+pub fn reveal_axes(app: &mut App, p: Pos, x_axis: bool, y_axis: bool, tx: &mut Tx) {
     let sheet = app.sheet();
     let z = zoom(app);
     let [sx, sy] = app.scroll.get();
@@ -363,7 +369,7 @@ pub fn reveal(app: &mut App, p: Pos, tx: &mut Tx) {
     // column have no handle, and nothing to scroll past.
     let hang = |at: u32, n: u32| if at + 1 < n { 6.0 * z } else { 0.0 };
     let fw = col_x(app, sheet.frozen_cols);
-    let x = if p.col < sheet.frozen_cols {
+    let x = if !x_axis || p.col < sheet.frozen_cols {
         sx
     } else {
         // Scrolling columns start after the frozen ones, which stay over the viewport's left edge.
@@ -375,7 +381,7 @@ pub fn reveal(app: &mut App, p: Pos, tx: &mut Tx) {
             (w - gutter(app) - fw).max(0.0),
         )
     };
-    let y = if p.row < first_row(sheet) {
+    let y = if !y_axis || p.row < first_row(sheet) {
         sy
     } else {
         let y0 = body_y(app, p.row);
@@ -519,8 +525,9 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
     }
 }
 
-/// How close to the grid's edge the pointer must be for a drag to scroll it.
-const DRAG_EDGE: f32 = 24.0;
+/// How close to the grid's edge the pointer must be for a drag to scroll it. It stays narrow so
+/// dragging to a cell near the edge does not start scrolling before the pointer reaches the edge.
+const DRAG_EDGE: f32 = 4.0;
 
 /// Keeps scrolling while a drag is held near or past the grid's edge.
 fn follow(app: &mut App, d: &Drag, p: Pos, tx: &mut Tx) {
@@ -568,7 +575,7 @@ fn follow(app: &mut App, d: &Drag, p: Pos, tx: &mut Tx) {
         reveal(app, next, tx);
     }
     if app.scroll.get() != before {
-        tx.drag_repeat_after(std::time::Duration::from_millis(40));
+        tx.drag_repeat_after(std::time::Duration::from_millis(60));
     }
 }
 
@@ -1408,13 +1415,28 @@ fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
             .px(pad(app))
             .inert();
     }
-    // Grows with its text, to the edge of the view.
-    let edge = app.scroll.get()[0] + app.viewport[2] - gutter(app) - 8.0;
+    // Grows with its text, to the edge of the visible pane. A frozen pane clips its cells, and a
+    // cell at the edge can start with less room than its own width; keeping the editor inside
+    // the pane lets the single-line field scroll its text and keep the caret visible.
+    let (pane_l, pane_r) = if sheet.frozen_cols > 0 && layer.cols.1 <= sheet.frozen_cols {
+        let w = col_x(app, sheet.frozen_cols).min((app.viewport[2] - gutter(app)).max(0.0));
+        (0.0, w)
+    } else {
+        let sx = app.scroll.get()[0];
+        (sx + col_x(app, sheet.frozen_cols), sx + app.viewport[2] - gutter(app) - 8.0)
+    };
     let want = text_width(app, &app.input.text, style.bold) + 2.0 * pad(app) + 16.0 * z;
-    let w = want.min(edge - x).max(w);
+    let desired = want.max(w);
+    let pane_w = (pane_r - pane_l).max(1.0);
+    let (left, width) = if x >= pane_l && pane_r - x >= w.min(pane_w) {
+        (x, desired.min(pane_r - x))
+    } else {
+        let width = desired.min(pane_w);
+        (x.min(pane_r - width).max(pane_l), width)
+    };
     el().key("editor")
-        .absolute(x - 1.0, y - 1.0)
-        .size(w + 2.0, h + 2.0)
+        .absolute(left - 1.0, y - 1.0)
+        .size(width + 2.0, h + 2.0)
         .fill(t.bg)
         .border(2.0, t.accent)
         .radius(4.0)

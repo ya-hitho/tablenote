@@ -34,7 +34,17 @@ impl App {
         }
         self.select(active, to);
         self.tab_from = None;
-        grid::reveal(self, if extend { to } else { active }, tx);
+        if extend {
+            grid::reveal_axes(
+                self,
+                to,
+                to.col != sel.far.col,
+                to.row != sel.far.row,
+                tx,
+            );
+        } else {
+            grid::reveal(self, active, tx);
+        }
     }
 
     /// Jumps to the end of the run of filled cells, as Command-arrow does.
@@ -54,7 +64,17 @@ impl App {
             p = next;
         }
         self.select(if extend { sel.active } else { p }, p);
-        grid::reveal(self, p, tx);
+        if extend {
+            grid::reveal_axes(
+                self,
+                p,
+                p.col != sel.far.col,
+                p.row != sel.far.row,
+                tx,
+            );
+        } else {
+            grid::reveal(self, p, tx);
+        }
     }
 
     /// After Return: down a row, back to where a run of Tabs began.

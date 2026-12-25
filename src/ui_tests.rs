@@ -1102,6 +1102,45 @@ fn dragging_to_the_grid_edge_keeps_scrolling_and_extending_the_selection() {
 }
 
 #[test]
+fn holding_a_drag_just_inside_the_edge_does_not_keep_scrolling() {
+    let mut w = Window::blank();
+    let start = w.at("A1");
+    let [_, vy, _, vh] = w.rt.state.viewport;
+    let near = (start.0, vy + vh - 12.0);
+    w.rt.pointer_move(start.0, start.1);
+    w.rt.pointer_down(start.0, start.1);
+    w.frames(1);
+    w.rt.pointer_move(near.0, near.1);
+    w.frames(5);
+    let far = w.rt.state.sel().far;
+    let scroll = w.rt.state.scroll.get();
+    w.frames(60);
+    assert_eq!(w.rt.state.sel().far, far, "selection kept growing at the edge");
+    assert_eq!(w.rt.state.scroll.get(), scroll, "grid kept scrolling at the edge");
+    w.rt.pointer_up(near.0, near.1);
+    w.frames(1);
+}
+
+#[test]
+fn shift_right_from_a_selected_column_keeps_the_view_in_place() {
+    let mut w = Window::blank();
+    w.click("col-0");
+    let rows = w.rt.state.sheet().rows();
+    assert_eq!(
+        (w.rt.state.sel().active, w.rt.state.sel().far),
+        (Pos::new(0, 0), Pos::new(0, rows - 1))
+    );
+    let before = w.rt.state.scroll.get();
+    w.press(Key::Right, Mods { shift: true, ..Mods::NONE });
+    assert_eq!(w.rt.state.sel().far, Pos::new(1, rows - 1));
+    assert_eq!(w.rt.state.scroll.get()[1], before[1], "view jumped to the bottom row");
+    // Down at the last row changes nothing, so the view stays too.
+    w.press(Key::Down, Mods { shift: true, ..Mods::NONE });
+    assert_eq!(w.rt.state.sel().far, Pos::new(1, rows - 1));
+    assert_eq!(w.rt.state.scroll.get()[1], before[1]);
+}
+
+#[test]
 fn shift_arrows_scroll_to_keep_the_far_selection_edge_in_view() {
     let mut w = Window::blank();
     for _ in 0..40 {
@@ -1375,6 +1414,40 @@ fn zoom_changes_by_five_percent_per_key_and_stays_in_range() {
     assert_eq!(w.rt.state.zoom, 50);
     w.press(Key::Command('0'), Mods::CMD);
     assert_eq!(w.rt.state.zoom, 100);
+}
+
+#[test]
+fn long_text_editor_keeps_the_caret_visible_in_a_frozen_column() {
+    let mut w = Window::blank();
+    w.rt.update(|app, tx| app.change(tx, |s| s.set_freeze(0, 1)));
+    w.frames(2);
+    w.click_cell("A2");
+    let text = "This is a very long text that keeps going and going across many columns so the cursor has to stay visible while editing a frozen column";
+    w.rt.update(|app, tx| {
+        app.begin_edit(crate::edit::Place::Cell, Some(text), tx);
+    });
+    w.frames(2);
+    let editor = w
+        .rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("editor"))
+        .expect("editor is drawn");
+    let caret = w.rt.input_caret("cell-input").expect("caret rect");
+    let (ex, ew) = (editor.rect[0], editor.rect[2]);
+    assert!(
+        caret[0] >= ex - 0.5 && caret[0] + caret[2] <= ex + ew + 0.5,
+        "caret {caret:?} outside editor {}..{}",
+        ex,
+        ex + ew
+    );
+    let [vx, ..] = w.rt.state.viewport;
+    let frozen_w = w.rt.state.sheet().width(0);
+    let pane_right = vx + crate::grid::GUTTER + frozen_w;
+    assert!(
+        caret[0] >= vx + crate::grid::GUTTER && caret[0] + caret[2] <= pane_right + 1.0,
+        "caret {caret:?} outside frozen column ending at {pane_right}"
+    );
 }
 
 #[test]
@@ -2376,3 +2449,4 @@ mod agent {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
