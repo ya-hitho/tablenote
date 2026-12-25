@@ -4,8 +4,8 @@
 //! and the selection one box, however large the sheet.
 
 use rune::{
-    Align, Color, Cursor, Drag, El, Key, Phase, PointerPress, Shape, Spring, Tx, canvas, col, el,
-    text, text_input,
+    Align, Color, Cursor, Drag, El, Key, Phase, PointerPress, Shape, Spring, Tx, auto_grow, canvas,
+    col, el, text, text_input,
 };
 use rune_kit::{Kit, ScrollBar};
 
@@ -1417,13 +1417,18 @@ fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
     }
     // Grows with its text, to the edge of the visible pane. A frozen pane clips its cells, and a
     // cell at the edge can start with less room than its own width; keeping the editor inside
-    // the pane lets the single-line field scroll its text and keep the caret visible.
+    // the pane lets the wrapped field grow and keep the caret visible.
     let (pane_l, pane_r) = if sheet.frozen_cols > 0 && layer.cols.1 <= sheet.frozen_cols {
-        let w = col_x(app, sheet.frozen_cols).min((app.viewport[2] - gutter(app)).max(0.0));
-        (0.0, w)
+        (
+            0.0,
+            (app.viewport[2] - gutter(app) - 8.0).max(1.0),
+        )
     } else {
         let sx = app.scroll.get()[0];
-        (sx + col_x(app, sheet.frozen_cols), sx + app.viewport[2] - gutter(app) - 8.0)
+        (
+            sx + col_x(app, sheet.frozen_cols),
+            sx + app.viewport[2] - gutter(app) - 8.0,
+        )
     };
     let want = text_width(app, &app.input.text, style.bold) + 2.0 * pad(app) + 16.0 * z;
     let desired = want.max(w);
@@ -1434,28 +1439,38 @@ fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
         let width = desired.min(pane_w);
         (x.min(pane_r - width).max(pane_l), width)
     };
-    el().key("editor")
+    let line_h = CELL_LINE * z;
+    let font = cell_font_for(app, style.bold, style.italic).lh(line_h);
+    let top = if p.row < sheet.frozen_rows {
+        app.viewport[1] + head_h(app) + frozen_row_y(app, p.row)
+    } else {
+        app.viewport[1] + strip_height(app) + body_y(app, p.row) - app.scroll.get()[1]
+    };
+    let bottom = app.viewport[1] + app.viewport[3] - 8.0;
+    let vpad = ((h - line_h) * 0.5).max(0.0);
+    let room = (bottom - top - 2.0 * vpad).max(line_h);
+    let max_lines = ((room / line_h).floor() as usize).max(1);
+    let field = text_input(&app.input, font)
+        .key(Place::Cell.key())
+        .label(format!("Edit {p}"))
+        .wrap_anywhere()
+        .color(ink)
+        .caret(t.accent, t.accent.alpha(0.25))
+        .no_focus_ring()
+        .reveal_caret_on_focus(true)
+        .w_full()
+        .px(pad(app) + 1.0)
+        .on_edit(|s: &mut App| &mut s.input)
+        .on_input_key(App::edit_key);
+    col().key("editor")
         .absolute(left - 1.0, y - 1.0)
-        .size(width + 2.0, h + 2.0)
+        .w(width + 2.0)
+        .py(vpad)
         .fill(t.bg)
         .border(2.0, t.accent)
         .radius(4.0)
         .shadow(2.0, 10.0, t.shadow)
-        .child(
-            text_input(&app.input, font)
-                .key(Place::Cell.key())
-                .label(format!("Edit {p}"))
-                .single_line()
-                .color(ink)
-                .caret(t.accent, t.accent.alpha(0.25))
-                .align_y(Align::Center)
-                .no_focus_ring()
-                .grow(1.0)
-                .h_full()
-                .px(pad(app) + 1.0)
-                .on_edit(|s: &mut App| &mut s.input)
-                .on_input_key(App::edit_key),
-        )
+        .child(auto_grow(field, 1, max_lines))
 }
 
 fn row_handle(t: &Theme, row: u32, y: f32, gutter: f32, grab: f32) -> El {
@@ -1554,6 +1569,7 @@ fn heading(t: &Theme, on: bool, label: String) -> El {
 
 pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
     let sheet = app.sheet();
+    let editing = app.editing.as_ref().map(|e| e.pos);
     let (fr, fc) = (sheet.frozen_rows, sheet.frozen_cols);
     let width = col_x(app, sheet.cols());
     let top = strip_height(app);
@@ -1612,7 +1628,6 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
             .absolute(gutter_w, 0.0)
             .size(frozen_w, height)
             .fill(t.bg)
-            .clip_soft(0.0)
             .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| pointer(s, d, tx, Zone::Body))
             .on_secondary_press(|s: &mut App, at, tx| context_menu(s, at, tx, Zone::Body))
             .children(layer(
@@ -1625,6 +1640,12 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
                     origin: (fr, 0.0),
                 },
             ));
+        // A long editor may extend past the frozen pane so its text stays on screen.
+        let frozen_body = if editing.is_some_and(|p| p.col < fc && p.row >= fr) {
+            frozen_body
+        } else {
+            frozen_body.clip_soft(0.0)
+        };
         let mut body_left = el()
             .key("frozen-left")
             .absolute(0.0, 0.0)
@@ -1664,10 +1685,12 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         .key("strip")
         .absolute(gutter_w, 0.0)
         .size(width, top)
-        .clip_soft(0.0)
         .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| pointer(s, d, tx, Zone::Strip))
-        .on_secondary_press(|s: &mut App, at, tx| context_menu(s, at, tx, Zone::Strip))
-        .children(letters(app, t, main_cols));
+        .on_secondary_press(|s: &mut App, at, tx| context_menu(s, at, tx, Zone::Strip));
+    if !editing.is_some_and(|p| p.row < fr && p.col >= fc) {
+        strip = strip.clip_soft(0.0);
+    }
+    strip = strip.children(letters(app, t, main_cols));
     if fr > 0 {
         strip = strip
             .child(rule(0.0, head - hair, width, hair, t.edge))
@@ -1726,7 +1749,6 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
             .absolute(gutter_w, head)
             .size(frozen_w, top - head)
             .fill(t.bg)
-            .clip_soft(0.0)
             .on_drag(|s: &mut App, d: &mut Drag, tx: &mut Tx| pointer(s, d, tx, Zone::Strip))
             .on_secondary_press(|s: &mut App, at, tx| context_menu(s, at, tx, Zone::Strip))
             .children(layer(
@@ -1739,6 +1761,11 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
                     origin: (0, 0.0),
                 },
             ));
+        let frozen_top = if editing.is_some_and(|p| p.row < fr && p.col < fc) {
+            frozen_top
+        } else {
+            frozen_top.clip_soft(0.0)
+        };
         head_left = head_left.child(frozen_top);
     }
     if fr > 0 {

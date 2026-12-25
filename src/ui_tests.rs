@@ -1426,7 +1426,7 @@ fn long_text_editor_keeps_the_caret_visible_in_a_frozen_column() {
     w.rt.update(|app, tx| {
         app.begin_edit(crate::edit::Place::Cell, Some(text), tx);
     });
-    w.frames(2);
+    w.frames(3);
     let editor = w
         .rt
         .elements()
@@ -1441,12 +1441,94 @@ fn long_text_editor_keeps_the_caret_visible_in_a_frozen_column() {
         ex,
         ex + ew
     );
-    let [vx, ..] = w.rt.state.viewport;
-    let frozen_w = w.rt.state.sheet().width(0);
-    let pane_right = vx + crate::grid::GUTTER + frozen_w;
+    let [vx, _, vw, _] = w.rt.state.viewport;
+    let pane_right = vx + vw;
     assert!(
-        caret[0] >= vx + crate::grid::GUTTER && caret[0] + caret[2] <= pane_right + 1.0,
-        "caret {caret:?} outside frozen column ending at {pane_right}"
+        editor.rect[0] + editor.rect[2] <= pane_right + 1.0,
+        "editor {}..{} runs past the screen edge {pane_right}",
+        editor.rect[0],
+        editor.rect[0] + editor.rect[2]
+    );
+    assert!(
+        caret[0] + caret[2] <= pane_right + 0.5,
+        "caret {caret:?} runs past the screen edge {pane_right}"
+    );
+}
+
+#[test]
+fn very_long_cell_text_wraps_and_grows_inside_the_screen() {
+    let mut w = Window::blank();
+    w.rt.update(|app, tx| app.change(tx, |s| s.set_freeze(0, 1)));
+    w.frames(2);
+    w.click_cell("A2");
+    let text = "This is a very long text that keeps going and going across many columns and must wrap onto more lines instead of disappearing past the edge of the screen while the caret stays visible ".repeat(3);
+    w.rt.update(|app, tx| {
+        app.begin_edit(crate::edit::Place::Cell, Some(&text), tx);
+    });
+    w.frames(20);
+    let editor = w
+        .rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("editor"))
+        .expect("editor is drawn");
+    let row_h = w.rt.state.sheet().row_height(1);
+    assert!(
+        editor.rect[3] > row_h * 2.0,
+        "editor height {} did not grow to wrap, row {row_h}",
+        editor.rect[3]
+    );
+    let [vx, vy, vw, vh] = w.rt.state.viewport;
+    assert!(
+        editor.rect[0] >= vx && editor.rect[0] + editor.rect[2] <= vx + vw + 1.0,
+        "editor {:?} outside horizontal screen {vx}..{}",
+        editor.rect,
+        vx + vw
+    );
+    assert!(
+        editor.rect[1] >= vy && editor.rect[1] + editor.rect[3] <= vy + vh + 1.0,
+        "editor {:?} outside vertical screen {vy}..{}",
+        editor.rect,
+        vy + vh
+    );
+    let caret = w.rt.input_caret("cell-input").expect("caret rect");
+    assert!(
+        caret[0] >= editor.rect[0]
+            && caret[0] + caret[2] <= editor.rect[0] + editor.rect[2]
+            && caret[1] >= editor.rect[1]
+            && caret[1] + caret[3] <= editor.rect[1] + editor.rect[3],
+        "caret {caret:?} outside wrapped editor {:?}",
+        editor.rect
+    );
+
+    // Very long text caps the box at the screen height and scrolls inside it.
+    let huge = text.repeat(30);
+    w.rt.update(|app, tx| app.cancel_edit(tx));
+    w.frames(2);
+    w.rt.update(|app, tx| {
+        app.begin_edit(crate::edit::Place::Cell, Some(&huge), tx);
+    });
+    w.frames(20);
+    let editor = w
+        .rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("editor"))
+        .expect("editor is drawn");
+    assert!(
+        editor.rect[1] + editor.rect[3] <= vy + vh + 1.0,
+        "scrolling editor {:?} runs past the bottom of the screen {}",
+        editor.rect,
+        vy + vh
+    );
+    let caret = w.rt.input_caret("cell-input").expect("caret rect");
+    assert!(
+        caret[0] >= editor.rect[0]
+            && caret[0] + caret[2] <= editor.rect[0] + editor.rect[2]
+            && caret[1] >= editor.rect[1]
+            && caret[1] + caret[3] <= editor.rect[1] + editor.rect[3],
+        "caret {caret:?} outside scrolling editor {:?}",
+        editor.rect
     );
 }
 
