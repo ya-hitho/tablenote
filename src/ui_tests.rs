@@ -2603,5 +2603,67 @@ mod agent {
         );
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    #[test]
+    fn dragging_down_near_an_edge_keeps_the_column() {
+        let mut w = Window::blank();
+        w.rt.update(|app, tx| app.change(tx, |s| s.set_freeze(0, 2)));
+        w.frames(2);
+        let zoom = w.rt.state.zoom_factor();
+        let sheet = w.rt.state.sheet();
+        let col = 7u32;
+        let fw: f32 = (0..2).map(|c| sheet.width(c)).sum::<f32>() * zoom;
+        let sx: f32 = (0..col).map(|c| sheet.width(c)).sum::<f32>() * zoom - fw;
+        w.rt.update(|_, tx| {
+            tx.scroll_to_instant(crate::grid::SCROLLER, sx, 0.0);
+        });
+        w.frames(3);
+        assert!((w.rt.state.scroll.get()[0] - sx).abs() < 1.0);
+        let [vx, _, vw, _] = w.rt.state.viewport;
+        let p2 = Pos::new(col, 1);
+        let p3 = Pos::new(col, 2);
+        let y2 = crate::grid::cell_center(&w.rt.state, p2).1;
+        let y3 = crate::grid::cell_center(&w.rt.state, p3).1;
+
+        // Pointer 2px inside the first scrolling column beside the frozen columns.
+        let left_x = vx + crate::grid::GUTTER + fw + 2.0;
+        w.rt.pointer_move(left_x, y2);
+        w.rt.pointer_down(left_x, y2);
+        w.frames(1);
+        w.rt.pointer_move(left_x, y3);
+        w.frames(30);
+        assert_eq!(w.rt.state.sel().active, p2);
+        assert_eq!(w.rt.state.sel().far, p3, "dragging down jumped columns");
+        assert_eq!(
+            w.rt.state.scroll.get()[0],
+            sx,
+            "dragging down scrolled sideways"
+        );
+        w.rt.pointer_up(left_x, y3);
+        w.frames(2);
+
+        // Same when the pointer is 2px inside the right edge of the grid.
+        let right_x = vx + vw - 2.0;
+        w.rt.pointer_move(right_x, y2);
+        w.rt.pointer_down(right_x, y2);
+        w.frames(1);
+        let start = w.rt.state.sel().active;
+        assert_eq!(start.row, 1);
+        w.rt.pointer_move(right_x, y3);
+        w.frames(30);
+        assert_eq!(w.rt.state.sel().active, start);
+        assert_eq!(
+            w.rt.state.sel().far,
+            Pos::new(start.col, 2),
+            "dragging down at the right edge jumped columns"
+        );
+        assert_eq!(
+            w.rt.state.scroll.get()[0],
+            sx,
+            "dragging down at the right edge scrolled sideways"
+        );
+        w.rt.pointer_up(right_x, y3);
+        w.frames(2);
+    }
 }
 

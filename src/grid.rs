@@ -528,6 +528,8 @@ fn pointer(app: &mut App, d: &mut Drag, tx: &mut Tx, zone: Zone) {
 /// How close to the grid's edge the pointer must be for a drag to scroll it. It stays narrow so
 /// dragging to a cell near the edge does not start scrolling before the pointer reaches the edge.
 const DRAG_EDGE: f32 = 4.0;
+/// How far the pointer must move toward an edge before a drag scrolls that way.
+const DRAG_SLOP: f32 = 4.0;
 
 /// Keeps scrolling while a drag is held near or past the grid's edge.
 fn follow(app: &mut App, d: &Drag, p: Pos, tx: &mut Tx) {
@@ -536,16 +538,18 @@ fn follow(app: &mut App, d: &Drag, p: Pos, tx: &mut Tx) {
     let sheet = app.sheet();
     let left = x + gutter(app) + col_x(app, sheet.frozen_cols);
     let top = y + strip_height(app);
-    let mut dx = if px < left + DRAG_EDGE {
+    // Only scroll along an axis the pointer has moved along, so dragging straight down from a
+    // cell near the left edge never scrolls the columns sideways.
+    let mut dx = if px < left && d.dx < -DRAG_SLOP {
         -1
-    } else if px > x + w - DRAG_EDGE {
+    } else if px > x + w - DRAG_EDGE && d.dx > DRAG_SLOP {
         1
     } else {
         0
     };
-    let mut dy = if py < top + DRAG_EDGE {
+    let mut dy = if py < top && d.dy < -DRAG_SLOP {
         -1
-    } else if py > y + h - DRAG_EDGE {
+    } else if py > y + h - DRAG_EDGE && d.dy > DRAG_SLOP {
         1
     } else {
         0
