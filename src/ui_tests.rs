@@ -2095,13 +2095,56 @@ fn an_empty_table_does_not_open_the_pdf_dialog() {
 }
 
 #[test]
-fn scrolling_stops_where_it_lands_without_a_coasting_glide() {
+fn scrolling_is_smooth_but_stops_firmly() {
     let w = Window::open();
-    assert!(!w.rt.wheel_glide(), "wheel notches should not ease afterward");
+    assert!(w.rt.wheel_glide(), "wheel notches should ease smoothly");
+    assert_eq!(
+        w.rt.wheel_curve(),
+        rune::WheelCurve::Spring(rune::Spring::new(0.12, 0.0)),
+        "wheel easing should be a short, non-bouncing spring"
+    );
     assert!(
         !w.rt.trackpad_momentum(),
-        "trackpad scrolling should not coast after lifting"
+        "trackpad scrolling should stop when the fingers lift"
     );
+}
+
+#[test]
+fn a_wheel_notch_eases_quickly_and_lands_without_overshoot() {
+    let mut w = Window::blank();
+    w.frames(2);
+    let [vx, vy, ..] = w.rt.state.viewport;
+    let (x, y) = (vx + 200.0, vy + 200.0);
+    w.rt.pointer_move(x, y);
+    let before = w.rt.state.scroll.get()[1];
+    let target = before + 120.0;
+    let ev = WheelEvent::new(0.0, -120.0)
+        .at(x, y)
+        .notch(true)
+        .ticks(Some(-1.0))
+        .phase(GesturePhase::Moved);
+    w.rt.wheel_event(ev);
+    let mut frames = 0;
+    let mut first = None;
+    let mut peak = before;
+    loop {
+        let animating = w.rt.frame(1.0 / 60.0);
+        frames += 1;
+        let at = w.rt.state.scroll.get()[1];
+        first.get_or_insert(at);
+        peak = peak.max(at);
+        if !animating {
+            break;
+        }
+        assert!(frames < 60, "wheel ease never settled");
+    }
+    let first = first.unwrap();
+    assert!(first > before && first < target, "first frame {first} should be partway to {target}");
+    assert!(peak <= target + 0.05, "wheel ease overshot to {peak} past {target}");
+    assert_eq!(w.rt.state.scroll.get()[1], target);
+    assert!(frames <= 24, "wheel ease took {frames} frames to settle");
+    w.rt.frame(1.0 / 60.0);
+    assert_eq!(w.rt.state.scroll.get()[1], target, "scroll kept coasting after landing");
 }
 
 #[cfg(unix)]

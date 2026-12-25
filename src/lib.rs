@@ -52,8 +52,10 @@ fn spec(init: fn() -> App) -> AppSpec<App> {
 fn build(init: fn() -> App) -> rune::App<App> {
     let app = rune::App::new(spec(init))
         .titlebar(Titlebar::new(ui::BAR_H))
-        // Wheel notches and trackpad lifts stop where they land, without a coasting glide.
-        .wheel_glide(false)
+        // Wheel notches ease briefly on a critically damped spring, so they move smoothly and
+        // stop firmly without sliding on. Trackpad scrolling stops when the fingers lift.
+        .wheel_glide(true)
+        .wheel_curve(rune::WheelCurve::Spring(rune::Spring::new(0.12, 0.0)))
         .trackpad_momentum(false)
         .on_popup_menu(|s: &mut App, request, _| s.menu = Some(request))
         .on_close(leave)
