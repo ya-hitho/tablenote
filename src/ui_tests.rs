@@ -1365,11 +1365,11 @@ fn zoom_changes_by_five_percent_per_key_and_stays_in_range() {
     assert_eq!(w.rt.state.zoom, 105);
     w.cmd('0');
     assert_eq!(w.rt.state.zoom, 100);
-    for _ in 0..30 {
+    for _ in 0..40 {
         w.press(Key::Command('='), Mods::CMD);
     }
-    assert_eq!(w.rt.state.zoom, 200);
-    for _ in 0..40 {
+    assert_eq!(w.rt.state.zoom, 300);
+    for _ in 0..60 {
         w.press(Key::Command('-'), Mods::CMD);
     }
     assert_eq!(w.rt.state.zoom, 50);

@@ -110,7 +110,7 @@ pub struct App {
     pub viewport: [f32; 4],
     /// The rows and columns currently drawn.
     pub band: Band,
-    /// View zoom as a percentage, from 50 to 200 in steps of 5.
+    /// View zoom as a percentage, from 50 to 300 in steps of 5.
     pub zoom: u32,
     /// The chosen colour theme, saved across launches.
     pub theme: ThemeMode,
@@ -161,7 +161,7 @@ impl App {
             ));
         }
         docs.sort_by_key(|d| std::cmp::Reverse(d.modified));
-        let zoom = prefs.get::<u32>("zoom").unwrap_or(100).clamp(50, 200);
+        let zoom = prefs.get::<u32>("zoom").unwrap_or(100).clamp(50, 300);
         let theme = prefs
             .get::<String>("theme")
             .and_then(|s| ThemeMode::parse(&s))
@@ -238,7 +238,7 @@ impl App {
     }
 
     pub fn set_zoom(&mut self, percent: i32, tx: &mut Tx) {
-        let next = percent.clamp(50, 200) as u32;
+        let next = percent.clamp(50, 300) as u32;
         if next == self.zoom {
             return;
         }

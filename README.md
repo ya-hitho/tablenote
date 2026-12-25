@@ -12,7 +12,7 @@ tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](h
 - Merge cells into one area and split them again. The merged area keeps the top-left cell's value and style.
 - Freeze panes. Keep rows at the top and columns at the left in view while the rest scrolls. Freeze at the selected cell, through a row or column header, or with Freeze Top Row and Freeze First Column. Frozen rows stay out of sorting and repeat on every PDF page in tall exports.
 - Column widths and row heights resize by dragging their header edge, including every selected column or row at once. Double-click a column edge to fit its contents or a row edge to reset its height.
-- View zoom from 50% to 200% in 5% steps with `Ctrl+=`, `Ctrl+-` and `Ctrl+0`. Zoom scales cells only; the column and row headers keep their size.
+- View zoom from 50% to 300% in 5% steps with `Ctrl+=`, `Ctrl+-` and `Ctrl+0`. Zoom scales cells only; the column and row headers keep their size.
 - Sorting, filling, and undo.
 - Copy Values from the cell context menu or `Ctrl+Shift+C` copies selected cells as raw, unformatted values and formula results in tab-separated text. Regular Copy keeps formatted display text and tablenote cell formatting for pasting.
 - CSV import and export, and workbook import for `.xlsx`, `.xlsm`, `.xlsb`, `.xls` and `.ods` files with one table per worksheet.
