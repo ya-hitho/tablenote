@@ -2094,6 +2094,16 @@ fn an_empty_table_does_not_open_the_pdf_dialog() {
     assert!(w.rt.file_dialog().is_none());
 }
 
+#[test]
+fn scrolling_stops_where_it_lands_without_a_coasting_glide() {
+    let w = Window::open();
+    assert!(!w.rt.wheel_glide(), "wheel notches should not ease afterward");
+    assert!(
+        !w.rt.trackpad_momentum(),
+        "trackpad scrolling should not coast after lifting"
+    );
+}
+
 #[cfg(unix)]
 mod agent {
     use serde_json::json;
