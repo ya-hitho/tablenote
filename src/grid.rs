@@ -1441,15 +1441,23 @@ fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
     };
     let line_h = CELL_LINE * z;
     let font = cell_font_for(app, style.bold, style.italic).lh(line_h);
-    let top = if p.row < sheet.frozen_rows {
-        app.viewport[1] + head_h(app) + frozen_row_y(app, p.row)
+    let top = if area.min.row < sheet.frozen_rows {
+        app.viewport[1] + head_h(app) + frozen_row_y(app, area.min.row)
     } else {
-        app.viewport[1] + strip_height(app) + body_y(app, p.row) - app.scroll.get()[1]
+        app.viewport[1] + strip_height(app) + body_y(app, area.min.row) - app.scroll.get()[1]
     };
+    let pane_top = app.viewport[1] + head_h(app) - 1.0;
     let bottom = app.viewport[1] + app.viewport[3] - 8.0;
     let vpad = ((h - line_h) * 0.5).max(0.0);
-    let room = (bottom - top - 2.0 * vpad).max(line_h);
-    let max_lines = ((room / line_h).floor() as usize).max(1);
+    let inner_w = (width - 2.0 * (pad(app) + 1.0) - 2.0).max(1.0) / z;
+    let needed = wrap_lines(&app.input.text, inner_w, style.bold).max(1);
+    let avail = (bottom - pane_top).max(line_h + 2.0 * vpad + 4.0);
+    let max_lines = (((avail - 2.0 * vpad - 4.0) / line_h).floor() as usize).max(1);
+    let reserve = needed + usize::from(needed > 1);
+    let wanted = (reserve as f32 * line_h + 2.0 * vpad + 4.0).min(avail);
+    let screen_top = top - 1.0;
+    let target_top = (bottom - wanted).min(screen_top).max(pane_top);
+    let y = y - (screen_top - target_top).max(0.0);
     let field = text_input(&app.input, font)
         .key(Place::Cell.key())
         .label(format!("Edit {p}"))
@@ -1463,7 +1471,7 @@ fn editor(app: &App, t: &Theme, layer: Layer, p: Pos, place: Place) -> El {
         .on_edit(|s: &mut App| &mut s.input)
         .on_input_key(App::edit_key);
     col().key("editor")
-        .absolute(left - 1.0, y - 1.0)
+        .absolute(left - 1.0, y)
         .w(width + 2.0)
         .py(vpad)
         .fill(t.bg)

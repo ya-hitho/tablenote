@@ -1533,6 +1533,58 @@ fn very_long_cell_text_wraps_and_grows_inside_the_screen() {
 }
 
 #[test]
+fn long_text_in_a_bottom_row_still_wraps_inside_the_screen() {
+    let mut w = Window::blank();
+    let [vx, vy, vw, vh] = w.rt.state.viewport;
+    let rows = w.rt.state.sheet().rows();
+    let mut row = 0;
+    while row + 1 < rows
+        && crate::grid::cell_center(&w.rt.state, Pos::new(1, row + 1)).1 < vy + vh - 2.0
+    {
+        row += 1;
+    }
+    let p = Pos::new(1, row);
+    let text = "This is a very long text near the bottom of the screen that must still wrap onto more lines and move up so the full text stays visible above the bottom edge";
+    w.rt.update(|app, tx| {
+        app.select(p, p);
+        crate::grid::reveal(app, p, tx);
+        app.begin_edit(crate::edit::Place::Cell, Some(text), tx);
+    });
+    w.frames(20);
+    let editor = w
+        .rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("editor"))
+        .expect("editor is drawn");
+    let row_h = w.rt.state.sheet().row_height(row);
+    assert!(
+        editor.rect[3] > row_h * 1.5,
+        "bottom-row editor height {} did not wrap, row {row_h}",
+        editor.rect[3]
+    );
+    assert!(
+        editor.rect[0] >= vx && editor.rect[0] + editor.rect[2] <= vx + vw + 1.0,
+        "editor {:?} outside horizontal screen {vx}..{}",
+        editor.rect,
+        vx + vw
+    );
+    assert!(
+        editor.rect[1] >= vy && editor.rect[1] + editor.rect[3] <= vy + vh + 1.0,
+        "editor {:?} outside vertical screen {vy}..{}",
+        editor.rect,
+        vy + vh
+    );
+    let caret = w.rt.input_caret("cell-input").expect("caret rect");
+    assert!(
+        caret[1] >= editor.rect[1]
+            && caret[1] + caret[3] <= editor.rect[1] + editor.rect[3],
+        "caret {caret:?} outside bottom-row editor {:?}",
+        editor.rect
+    );
+}
+
+#[test]
 fn freezing_at_a_cell_keeps_rows_and_columns_in_view() {
     let mut w = Window::blank();
     w.click_cell("C4");
