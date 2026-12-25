@@ -2134,6 +2134,27 @@ mod agent {
     }
 
     #[test]
+    fn an_agent_reads_the_selected_cell_and_range() {
+        let mut w = Window::blank();
+        let id = w.rt.state.doc().id.clone();
+        w.keys("Item\tCost\nTea\t$4.50\n");
+        w.click_cell("B2");
+        let sel = w.agent("get_selection", json!({})).unwrap();
+        assert_eq!(sel["table"], id);
+        assert_eq!(sel["active"], "B2");
+        assert_eq!(sel["far"], "B2");
+        assert_eq!(sel["range"], "B2");
+        assert_eq!(sel["value"], money(4.5));
+
+        w.rt.update(|app, _| app.select(pos("A1"), pos("B2")));
+        let sel = w.agent("get_selection", json!({})).unwrap();
+        assert_eq!(sel["active"], "A1");
+        assert_eq!(sel["far"], "B2");
+        assert_eq!(sel["range"], "A1:B2");
+        assert_eq!(sel["value"], "Item");
+    }
+
+    #[test]
     fn an_agent_freezes_rows_and_columns_and_honors_the_old_header_flag() {
         let mut w = Window::blank();
         let made = w

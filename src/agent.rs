@@ -83,6 +83,13 @@ pub fn tools() -> Vec<Json> {
             json!({}),
         ),
         tool(
+            "get_selection",
+            "Read the active cell, selected range and active cell's value in the table on screen.",
+            true,
+            &[],
+            json!({}),
+        ),
+        tool(
             "read_table",
             "Read a table's cells. `rows` holds what each cell shows. `inputs` holds what was \
              entered, such as the formula, for cells where that differs.",
@@ -359,6 +366,7 @@ struct ImportXlsx {
 pub fn call(app: &mut App, tool: &str, args: Json, tx: &mut Tx) -> Reply {
     match tool {
         "list_tables" => Ok(list(app)),
+        "get_selection" => get_selection(app),
         "read_table" => read(app, from(args)?),
         "create_table" => create(app, from(args)?, tx),
         "write_cells" => write(app, from(args)?, tx),
@@ -500,6 +508,19 @@ fn list(app: &App) -> Json {
         })
     });
     json!({"tables": tables.collect::<Vec<_>>()})
+}
+
+fn get_selection(app: &App) -> Reply {
+    let doc = app.doc();
+    let sel = doc.sel;
+    Ok(json!({
+        "table": doc.id,
+        "title": doc.title,
+        "active": sel.active.to_string(),
+        "far": sel.far.to_string(),
+        "range": sel.rect().to_string(),
+        "value": app.calc.display(&doc.sheet, sel.active),
+    }))
 }
 
 fn read(app: &App, a: Read) -> Reply {

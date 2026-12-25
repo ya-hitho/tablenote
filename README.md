@@ -102,7 +102,7 @@ Or put this under `mcp.servers` in `opencode.json`:
 }
 ```
 
-Then ask for something like "Make a table comparing these three quotes". tablenote opens by itself if it is closed. The MCP `export_pdf` tool exports a table as a PDF and always opens the save dialog so you choose where to save it. The MCP `import_xlsx` tool accepts an absolute local path to an `.xlsx`, `.xlsm`, `.xlsb`, `.xls` or `.ods` file, adds a new table for each worksheet in the selected directory, and returns the new table IDs and any formula warning.
+Then ask for something like "Make a table comparing these three quotes". tablenote opens by itself if it is closed. The MCP `get_selection` tool returns the active cell, selected range and active cell's value in the table on screen. The MCP `export_pdf` tool exports a table as a PDF and always opens the save dialog so you choose where to save it. The MCP `import_xlsx` tool accepts an absolute local path to an `.xlsx`, `.xlsm`, `.xlsb`, `.xls` or `.ods` file, adds a new table for each worksheet in the selected directory, and returns the new table IDs and any formula warning.
 
 ## Credits
 
