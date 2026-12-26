@@ -463,6 +463,9 @@ impl Sheet {
                 cell.style.format = format;
             }
         }
+        if input.contains('\n') {
+            cell.style.wrap = true;
+        }
         cell.input = input.into();
         self.put(p, cell);
     }

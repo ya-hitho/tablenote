@@ -188,6 +188,15 @@ impl App {
 
     /// Keys while a cell is being edited, before the text field sees them.
     pub fn edit_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let place = self.editing.as_ref().map(|e| e.place);
+        let plain_mods = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt;
+        if place == Some(Place::Cell)
+            && plain_mods
+            && matches!(&ev.key, Key::Text(t) if t == " ")
+            && self.dash_to_bullet()
+        {
+            return true;
+        }
         let options = self.completions();
         let can_point = self.can_point();
         let Some(e) = &mut self.editing else {
@@ -199,6 +208,19 @@ impl App {
             Key::Escape => self.cancel_edit(tx),
             Key::Enter | Key::Tab if !options.is_empty() && !ev.mods.shift => {
                 self.complete(options[pick], tx)
+            }
+            Key::Enter if ev.mods.shift && place == Some(Place::Cell) => return false,
+            Key::Enter
+                if place == Some(Place::Cell)
+                    && !ev.mods.cmd
+                    && !ev.mods.ctrl
+                    && !ev.mods.alt =>
+            {
+                if self.enter_list(tx) {
+                    return true;
+                }
+                self.commit(tx);
+                self.next_row(false, tx);
             }
             Key::Enter => {
                 self.commit(tx);
@@ -241,6 +263,69 @@ impl App {
         true
     }
 
+    /// Replaces a line's leading `-` with a bullet when Space follows it.
+    fn dash_to_bullet(&mut self) -> bool {
+        let (a, b) = self.input.range();
+        if a != b || a == 0 {
+            return false;
+        }
+        let text = &self.input.text;
+        if text.starts_with('=') {
+            return false;
+        }
+        let line_start = text[..a].rfind('\n').map_or(0, |i| i + 1);
+        let Some(indent) = text[line_start..a].strip_suffix('-') else {
+            return false;
+        };
+        if !indent.chars().all(|c| c == ' ' || c == '\t') {
+            return false;
+        }
+        let line_end = text[a..].find('\n').map_or(text.len(), |i| a + i);
+        if a != line_end {
+            return false;
+        }
+        self.input.set_selection(a - 1, a);
+        self.input.insert("• ");
+        true
+    }
+
+    /// Continues a bullet or numbered list on Return, or ends it and commits from an empty item.
+    fn enter_list(&mut self, tx: &mut Tx) -> bool {
+        let (a, b) = self.input.range();
+        if a != b {
+            return false;
+        }
+        let caret = a;
+        let text = &self.input.text;
+        if text.starts_with('=') {
+            return false;
+        }
+        let start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
+        let end = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
+        let Some(marker) = ListMarker::parse(&text[start..end]) else {
+            return false;
+        };
+        let content = start + marker.content_start;
+        if caret < content {
+            return false;
+        }
+        if content == end {
+            let from = if start > 0 && end == text.len() {
+                start - 1
+            } else {
+                start
+            };
+            self.input.set_selection(from, end);
+            self.input.insert("");
+            self.commit(tx);
+            self.next_row(false, tx);
+            return true;
+        }
+        let next = marker.next(&text[start..start + marker.indent]);
+        self.input.insert(&next);
+        true
+    }
+
     /// F4 steps the reference at the caret through `A1`, `$A$1`, `A$1`, `$A1`.
     fn cycle_absolute(&mut self) {
         let caret = self.caret();
@@ -271,6 +356,55 @@ impl App {
         }
         self.input.set_selection(span.start, span.end);
         self.input.insert(&r.to_string());
+    }
+}
+
+enum ListKind {
+    Bullet,
+    Number(u64),
+}
+
+struct ListMarker {
+    indent: usize,
+    content_start: usize,
+    kind: ListKind,
+}
+
+impl ListMarker {
+    fn parse(line: &str) -> Option<Self> {
+        let indent = line
+            .bytes()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
+        let rest = &line[indent..];
+        let (kind, prefix, after) = if let Some(after) = rest.strip_prefix('•') {
+            (ListKind::Bullet, "•".len(), after)
+        } else if let Some(after) = rest.strip_prefix('-') {
+            (ListKind::Bullet, 1, after)
+        } else {
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            (ListKind::Number(rest[..digits].parse().ok()?), digits + 1, rest[digits..].strip_prefix('.')?)
+        };
+        if !after.starts_with([' ', '\t']) {
+            return None;
+        }
+        let spaces = after
+            .bytes()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
+        Some(Self {
+            indent,
+            content_start: indent + prefix + spaces,
+            kind,
+        })
+    }
+
+    fn next(&self, indent: &str) -> String {
+        let marker = match self.kind {
+            ListKind::Bullet => "• ".to_string(),
+            ListKind::Number(n) => format!("{}. ", n.saturating_add(1)),
+        };
+        format!("\n{indent}{marker}")
     }
 }
 

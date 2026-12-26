@@ -9,6 +9,8 @@ mod app;
 #[cfg(unix)]
 mod connect;
 mod edit;
+#[cfg(test)]
+mod edit_tests;
 mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 mod excel;
