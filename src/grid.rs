@@ -845,11 +845,11 @@ fn meets(layer: Layer, r: Rect) -> bool {
 /// Fills, text, ruling, selection and editor for one pane of cells. The four panes are the
 /// frozen corner, frozen rows, frozen columns and the scrolling body; when nothing is frozen
 /// only the top strip and the body draw.
-fn bold_grid_hair(hair: f32) -> f32 {
+pub(crate) fn bold_grid_hair(hair: f32) -> f32 {
     hair * 2.0
 }
 
-fn bold_grid_ink(t: &Theme) -> Color {
+pub(crate) fn bold_grid_ink(t: &Theme) -> Color {
     Color::srgb(if t.dark { 0xFFFFFF } else { 0x000000 })
 }
 
@@ -870,7 +870,7 @@ fn grid_line(app: &App, t: &Theme) -> Color {
 }
 
 /// Grid ruling over a cell's fill, light or dark enough to stand out against that fill.
-fn grid_ink_on_fill(t: &Theme, fill: Tint) -> Color {
+pub(crate) fn grid_ink_on_fill(t: &Theme, fill: Tint) -> Color {
     let c = t.fill(fill);
     let light = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
     if light > 0.18 {

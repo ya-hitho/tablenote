@@ -17,7 +17,9 @@ use rune::{Align, Color, Cx, El, Env, Runtime, Shape, TextStyle, Tx, canvas, el,
 use crate::app::{App, now_serial};
 use crate::engine::sheet::{DEFAULT_ROW_HEIGHT, Sheet};
 use crate::engine::{Calc, Format, HAlign, Pos, Rect, Value};
-use crate::grid::{CELL_LINE, PAD, WRAP_PAD, wrap_lines};
+use crate::grid::{
+    CELL_LINE, PAD, WRAP_PAD, bold_grid_hair, bold_grid_ink, grid_ink_on_fill, wrap_lines,
+};
 use crate::money::Money;
 use crate::theme::{Theme, cell_font, text_width, theme};
 
@@ -325,6 +327,19 @@ pub(crate) fn row_height(sheet: &Sheet, calc: &Calc, row: u32) -> f32 {
     need
 }
 
+fn rect(draw: &mut Vec<Draw>, x: f32, y: f32, w: f32, h: f32, color: Color) {
+    if w > 0.0 && h > 0.0 {
+        draw.push(Draw::Rect { x, y, w, h, color });
+    }
+}
+
+fn outline(draw: &mut Vec<Draw>, x: f32, y: f32, w: f32, h: f32, t: f32, color: Color) {
+    rect(draw, x, y, w, t, color);
+    rect(draw, x, y + h - t, w, t, color);
+    rect(draw, x, y, t, h, color);
+    rect(draw, x + w - t, y, t, h, color);
+}
+
 fn build_page(
     sheet: &Sheet,
     calc: &Calc,
@@ -366,6 +381,16 @@ fn build_page(
     let row_at = |r: u32| placed.iter().find(|(source, _, _)| *source == r).copied();
 
     let mut draw = Vec::new();
+    let line = if sheet.bold_grid {
+        bold_grid_hair(HAIR)
+    } else {
+        HAIR
+    };
+    let ink = if sheet.bold_grid {
+        bold_grid_ink(t)
+    } else {
+        t.line
+    };
 
     // Cell fills.
     for &(r, ry, rh) in &placed {
@@ -391,24 +416,48 @@ fn build_page(
 
     // Gridlines.
     for (_, ry, rh) in &placed {
-        let bottom = ry + rh - HAIR;
-        draw.push(Draw::Rect {
-            x: 0.0,
-            y: bottom,
-            w: total_w,
-            h: HAIR,
-            color: t.line,
-        });
+        let bottom = ry + rh;
+        rect(&mut draw, 0.0, bottom - line, total_w, line, ink);
     }
     for c in 1..cols {
-        let x = xs[c as usize] - HAIR;
-        draw.push(Draw::Rect {
-            x,
-            y: 0.0,
-            w: HAIR,
-            h: content_h,
-            color: t.line,
-        });
+        let x = xs[c as usize] - line;
+        rect(&mut draw, x, 0.0, line, content_h, ink);
+    }
+
+    // Coloured cells carry ruling that stands out against their fill.
+    for &(r, ry, rh) in &placed {
+        for c in 0..cols {
+            let p = Pos::new(c, r);
+            if sheet.merge_at(p).is_some() {
+                continue;
+            }
+            let Some(cell) = sheet.cell(p) else {
+                continue;
+            };
+            if let Some(tint) = cell.style.fill
+                && !cell.style.bold_grid
+            {
+                let x = xs[c as usize];
+                let left = if c == 0 { x } else { x - line };
+                let top = if r == 0 || ry <= 0.0 { ry } else { ry - line };
+                outline(
+                    &mut draw,
+                    left,
+                    top,
+                    x + widths[c as usize] - left,
+                    ry + rh - top,
+                    line,
+                    grid_ink_on_fill(t, tint),
+                );
+            }
+        }
+    }
+
+    // Outer border.
+    if sheet.bold_grid {
+        outline(&mut draw, 0.0, 0.0, total_w, content_h, line, ink);
+    } else {
+        outline(&mut draw, 0.0, 0.0, total_w, content_h, HAIR, t.edge);
     }
 
     // Merged areas cover the lines inside them.
@@ -433,41 +482,19 @@ fn build_page(
             .sum();
         let style = sheet.style(m.min);
         let bg = style.fill.map_or(t.bg, |tint| t.fill(tint));
-        draw.push(Draw::Rect {
-            x: mx,
-            y: my,
-            w: mw,
-            h: mh,
-            color: bg,
-        });
-        draw.push(Draw::Rect {
-            x: mx,
-            y: my,
-            w: mw,
-            h: HAIR,
-            color: t.line,
-        });
-        draw.push(Draw::Rect {
-            x: mx,
-            y: my + mh - HAIR,
-            w: mw,
-            h: HAIR,
-            color: t.line,
-        });
-        draw.push(Draw::Rect {
-            x: mx,
-            y: my,
-            w: HAIR,
-            h: mh,
-            color: t.line,
-        });
-        draw.push(Draw::Rect {
-            x: mx + mw - HAIR,
-            y: my,
-            w: HAIR,
-            h: mh,
-            color: t.line,
-        });
+        let (edge, edge_ink) = if style.bold_grid {
+            (bold_grid_hair(HAIR), bold_grid_ink(t))
+        } else if let Some(tint) = style.fill {
+            (line, grid_ink_on_fill(t, tint))
+        } else {
+            (line, ink)
+        };
+        let left = (mx - edge).max(0.0);
+        let top = (my - edge).max(0.0);
+        let w = mx + mw - left;
+        let h = my + mh - top;
+        rect(&mut draw, left, top, w, h, bg);
+        outline(&mut draw, left, top, w, h, edge, edge_ink);
         if let Some(cell) = sheet.cell(m.min)
             && !cell.input.is_empty()
         {
@@ -475,35 +502,39 @@ fn build_page(
         }
     }
 
-    // Outer border.
-    draw.push(Draw::Rect {
-        x: 0.0,
-        y: 0.0,
-        w: total_w,
-        h: HAIR,
-        color: t.edge,
-    });
-    draw.push(Draw::Rect {
-        x: 0.0,
-        y: content_h - HAIR,
-        w: total_w,
-        h: HAIR,
-        color: t.edge,
-    });
-    draw.push(Draw::Rect {
-        x: 0.0,
-        y: 0.0,
-        w: HAIR,
-        h: content_h,
-        color: t.edge,
-    });
-    draw.push(Draw::Rect {
-        x: total_w - HAIR,
-        y: 0.0,
-        w: HAIR,
-        h: content_h,
-        color: t.edge,
-    });
+    // Selected cells with bold gridlines rule every edge, including shared edges.
+    let bold_edge = bold_grid_hair(HAIR);
+    let bold_ink = bold_grid_ink(t);
+    for &(r, ry, rh) in &placed {
+        for c in 0..cols {
+            let p = Pos::new(c, r);
+            if sheet.merge_at(p).is_some() {
+                continue;
+            }
+            let Some(cell) = sheet.cell(p) else {
+                continue;
+            };
+            if !cell.style.bold_grid {
+                continue;
+            }
+            let x = xs[c as usize];
+            let left = if c == 0 { x } else { x - bold_edge };
+            let top = if r == 0 || ry <= 0.0 {
+                ry
+            } else {
+                ry - bold_edge
+            };
+            outline(
+                &mut draw,
+                left,
+                top,
+                x + widths[c as usize] - left,
+                ry + rh - top,
+                bold_edge,
+                bold_ink,
+            );
+        }
+    }
 
     // Cell text.
     for &(r, ry, rh) in &placed {
@@ -1115,6 +1146,93 @@ mod tests {
         assert!(text.contains("/MediaBox [0 0 "));
         assert!(text.contains("/Title (Test)"));
         assert!(text.ends_with("%%EOF\n"));
+    }
+
+    fn rect_at(page: &Page, x: f32, y: f32, w: f32, h: f32, color: rune::Color) -> bool {
+        page.draw.iter().any(|d| {
+            matches!(
+                d,
+                Draw::Rect {
+                    x: rx,
+                    y: ry,
+                    w: rw,
+                    h: rh,
+                    color: rc,
+                } if (*rx - x).abs() < 0.01
+                    && (*ry - y).abs() < 0.01
+                    && (*rw - w).abs() < 0.01
+                    && (*rh - h).abs() < 0.01
+                    && *rc == color
+            )
+        })
+    }
+
+    #[test]
+    fn bold_table_gridlines_are_thicker_and_pure_black_in_the_pdf() {
+        let t = crate::theme::theme(false);
+        let ink = crate::grid::bold_grid_ink(&t);
+        let edge = crate::grid::bold_grid_hair(HAIR);
+        assert_eq!(edge, 1.0);
+        assert_eq!(ink, rune::Color::srgb(0x000000));
+
+        let mut sheet = sample();
+        sheet.bold_grid = true;
+        let mut calc = Calc::default();
+        calc.run(&sheet, now_serial());
+        let page = &layout(&sheet, &calc, 2, 2)[0];
+        // The shared column line, a row line and the outer frame all thicken.
+        assert!(rect_at(page, 160.0 - edge, 0.0, edge, 52.0, ink));
+        assert!(rect_at(page, 0.0, 26.0 - edge, 280.0, edge, ink));
+        assert!(rect_at(page, 280.0 - edge, 0.0, edge, 52.0, ink));
+
+        let mut normal = sample();
+        normal.bold_grid = false;
+        let mut calc = Calc::default();
+        calc.run(&normal, now_serial());
+        let plain = &layout(&normal, &calc, 2, 2)[0];
+        assert!(!rect_at(plain, 160.0 - edge, 0.0, edge, 52.0, ink));
+        assert!(rect_at(plain, 160.0 - HAIR, 0.0, HAIR, 52.0, t.line));
+        assert!(rect_at(plain, 0.0, 0.0, 280.0, HAIR, t.edge));
+    }
+
+    #[test]
+    fn selected_cells_with_bold_gridlines_border_every_edge_in_the_pdf() {
+        let t = crate::theme::theme(false);
+        let ink = crate::grid::bold_grid_ink(&t);
+        let edge = crate::grid::bold_grid_hair(HAIR);
+        let mut sheet = Sheet::default();
+        sheet.enter(Pos::new(0, 0), "One");
+        sheet.enter(Pos::new(1, 0), "Two");
+        sheet.restyle(Rect::new(Pos::new(0, 0), Pos::new(1, 0)), |s| {
+            s.bold_grid = true;
+        });
+        let mut calc = Calc::default();
+        calc.run(&sheet, now_serial());
+        let page = &layout(&sheet, &calc, 2, 1)[0];
+        // Both selected cells draw the shared edge between them.
+        assert!(rect_at(page, 103.0, 0.0, 1.0, 26.0, ink));
+        assert!(rect_at(page, 0.0, 0.0, 104.0, edge, ink));
+        assert!(rect_at(page, 103.0, 0.0, 105.0, edge, ink));
+        assert!(rect_at(page, 0.0, 26.0 - edge, 104.0, edge, ink));
+        assert!(rect_at(page, 207.0, 0.0, edge, 26.0, ink));
+    }
+
+    #[test]
+    fn bold_table_gridlines_keep_fill_contrast_edges_in_the_pdf() {
+        let t = crate::theme::theme(false);
+        let mut sheet = Sheet::default();
+        sheet.bold_grid = true;
+        sheet.enter(Pos::new(0, 0), "Tea");
+        sheet.restyle(Rect::new(Pos::new(0, 0), Pos::new(0, 0)), |s| {
+            s.fill = Some(Tint::Gray);
+        });
+        let mut calc = Calc::default();
+        calc.run(&sheet, now_serial());
+        let page = &layout(&sheet, &calc, 1, 1)[0];
+        let contrast = crate::grid::grid_ink_on_fill(&t, Tint::Gray);
+        let line = crate::grid::bold_grid_hair(HAIR);
+        assert!(rect_at(page, 0.0, 0.0, line, 26.0, contrast));
+        assert!(rect_at(page, 0.0, 26.0 - line, 104.0, line, contrast));
     }
 
     #[test]

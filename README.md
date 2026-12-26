@@ -36,7 +36,7 @@ Supported formulas import as live formulas and recalculate in tablenote. Unsuppo
 
 Use **File → Export Directory as XLSX…** or **Export Directory as XLSX…** in the More menu to save every table in the selected directory as one `.xlsx` workbook. Each table becomes a worksheet named after its title, in sidebar order with pinned tables first. Duplicate or invalid worksheet names are adjusted, and tables already in Recently Deleted are left out.
 
-Values, formulas, currency, accounting, percent and date formats, text styles, colors, wrapped text, merged cells, frozen rows and columns, column widths and row heights carry into the workbook. SPARK formulas export their drawn result as text because Excel has no SPARK function. The `export_directory_xlsx` MCP tool exports the selected directory the same way through the save dialog and returns the saved path or `Export cancelled`.
+Values, formulas, currency, accounting, percent and date formats, text styles, colors, wrapped text, merged cells, frozen rows and columns, column widths and row heights carry into the workbook. PDF export carries the same styling, including the thicker gridlines for bold tables and cells styled with Bold Gridlines. SPARK formulas export their drawn result as text because Excel has no SPARK function. The `export_directory_xlsx` MCP tool exports the selected directory the same way through the save dialog and returns the saved path or `Export cancelled`.
 
 <p align="center">
 <picture>
