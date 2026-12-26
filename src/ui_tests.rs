@@ -1264,6 +1264,24 @@ fn clicking_the_name_selects_it_and_a_second_click_places_the_caret() {
 }
 
 #[test]
+fn a_long_name_gives_way_to_the_tools_in_a_narrow_window() {
+    let mut w = Window::open();
+    w.click("title");
+    w.keys("Kryptea Program and the Twelve Week Strength Plan\n");
+    w.rt.set_viewport((1000.0, 760.0), 2.0);
+    w.frames(3);
+    let rect = |key: &str| {
+        let els = w.rt.elements();
+        els.into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect
+    };
+    let (name, format) = (rect("title"), rect("format"));
+    assert!(name[0] + name[2] < format[0], "{name:?} runs under {format:?}");
+}
+
+#[test]
 fn the_list_previews_what_formulas_in_the_first_column_show() {
     let mut w = Window::blank();
     w.keys("=C1\t\tBench press\n");
