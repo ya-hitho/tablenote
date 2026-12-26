@@ -139,6 +139,7 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("View", "System Theme", "theme-system"),
         item!("View", "Light Theme", "theme-light"),
         item!("View", "Dark Theme", "theme-dark"),
+        item!("View", "Dark Theme with Light Cells", "theme-dark-light"),
         item!("View", "Zoom In", "zoom-in", "cmd+="),
         item!("View", "Zoom Out", "zoom-out", "cmd+-"),
         item!("View", "Reset Zoom", "zoom-reset", "cmd+0"),
