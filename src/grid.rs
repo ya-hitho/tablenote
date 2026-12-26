@@ -1877,6 +1877,7 @@ pub fn view(app: &App, t: &Theme, kit: &Kit, hair: f32) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
+        .fill(t.bg)
         .scroll_xy()
         .on_scroll_offset(move |at| scroll.set([at.offset[0].max(0.0), at.offset[1].max(0.0)]))
         .on_layout_tx(|s: &mut App, r, tx| {

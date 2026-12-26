@@ -1380,6 +1380,14 @@ fn the_theme_can_be_chosen_and_is_saved() {
     });
     assert_eq!(w.rt.state.theme, ThemeMode::Dark);
     w.rt.update(|app, tx| {
+        app.command("theme-dark-light", tx);
+    });
+    assert_eq!(w.rt.state.theme, ThemeMode::DarkLight);
+    assert_eq!(
+        w.rt.state.prefs.get::<String>("theme").as_deref(),
+        Some("dark-light")
+    );
+    w.rt.update(|app, tx| {
         app.command("theme-system", tx);
     });
     assert_eq!(w.rt.state.theme, ThemeMode::System);
@@ -1390,6 +1398,48 @@ fn the_theme_can_be_chosen_and_is_saved() {
     let mut saved = Prefs::memory();
     saved.set("theme", &"dark".to_string()).unwrap();
     assert_eq!(App::with(saved).theme, ThemeMode::Dark);
+    let mut saved = Prefs::memory();
+    saved
+        .set("theme", &"dark-with-light-cells".to_string())
+        .unwrap();
+    assert_eq!(App::with(saved).theme, ThemeMode::DarkLight);
+}
+
+#[test]
+fn dark_with_light_cells_keeps_dark_chrome_and_a_light_sheet() {
+    let mut w = Window::open();
+    w.rt.update(|app, tx| {
+        app.command("theme-dark-light", tx);
+    });
+    w.frames(2);
+    let dark = crate::theme::theme(true);
+    let light = crate::theme::theme(false);
+    let find = |key: &str| {
+        w.rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing {key}"))
+    };
+    assert_eq!(find("main").fill, dark.bg);
+    assert_eq!(find("sidebar").fill, dark.sidebar);
+    assert_eq!(find("grid-scroll").fill, light.bg);
+    assert_eq!(find("gutter").fill, light.header);
+    assert_eq!(find("A1").text_color, Some(light.text));
+
+    // Bold gridlines on the light cells use pure black, not dark mode's white.
+    w.rt.update(|app, tx| {
+        app.command("gridlines", tx);
+    });
+    w.frames(2);
+    let ink = crate::grid::bold_grid_ink(&light);
+    assert_eq!(ink, rune::Color::srgb(0x000000));
+    let rules = w
+        .rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.fill == ink)
+        .count();
+    assert!(rules > 0, "bold sheet rules draw black on the light cells");
 }
 
 #[test]

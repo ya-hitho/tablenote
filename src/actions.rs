@@ -169,10 +169,11 @@ impl App {
                 self.zoom_by(delta, tx);
                 return true;
             }
-            "theme-system" | "theme-light" | "theme-dark" => {
+            "theme-system" | "theme-light" | "theme-dark" | "theme-dark-light" => {
                 let theme = match id {
                     "theme-light" => ThemeMode::Light,
                     "theme-dark" => ThemeMode::Dark,
+                    "theme-dark-light" => ThemeMode::DarkLight,
                     _ => ThemeMode::System,
                 };
                 self.set_theme(theme, tx);
@@ -1060,6 +1061,11 @@ pub fn theme_menu(app: &App) -> PopupMenu {
         .item(item("theme-system", "System", ThemeMode::System))
         .item(item("theme-light", "Light", ThemeMode::Light))
         .item(item("theme-dark", "Dark", ThemeMode::Dark))
+        .item(item(
+            "theme-dark-light",
+            "Dark with Light Cells",
+            ThemeMode::DarkLight,
+        ))
 }
 
 pub fn zoom_menu() -> PopupMenu {

@@ -11,14 +11,27 @@ pub enum ThemeMode {
     System,
     Light,
     Dark,
+    /// Dark window chrome around a light sheet.
+    DarkLight,
 }
 
 impl ThemeMode {
     pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
+        let key: String = s
+            .trim()
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| if c == ' ' || c == '_' { '-' } else { c })
+            .collect();
+        match key.as_str() {
             "system" => Some(Self::System),
             "light" | "white" => Some(Self::Light),
             "dark" => Some(Self::Dark),
+            "dark-light"
+            | "dark-light-cell"
+            | "dark-light-cells"
+            | "dark-with-light-cell"
+            | "dark-with-light-cells" => Some(Self::DarkLight),
             _ => None,
         }
     }
@@ -28,13 +41,24 @@ impl ThemeMode {
             Self::System => "system",
             Self::Light => "light",
             Self::Dark => "dark",
+            Self::DarkLight => "dark-light",
         }
     }
 
-    pub fn is_dark(self, system_dark: bool) -> bool {
+    /// Whether the window chrome around the sheet is dark.
+    pub fn chrome_dark(self, system_dark: bool) -> bool {
         match self {
             Self::System => system_dark,
             Self::Light => false,
+            Self::Dark | Self::DarkLight => true,
+        }
+    }
+
+    /// Whether the sheet's cells use the dark palette.
+    pub fn sheet_dark(self, system_dark: bool) -> bool {
+        match self {
+            Self::System => system_dark,
+            Self::Light | Self::DarkLight => false,
             Self::Dark => true,
         }
     }

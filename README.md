@@ -4,7 +4,7 @@ tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](h
 
 - Currency symbols, number separators and date names follow the system locale (`LC_MONETARY`, `LC_NUMERIC` and `LC_TIME`), with `Rp` for Indonesian locales and as the fallback.
 - Currency, accounting, percent and date formats, text styles, and cell colors. Accounting keeps the currency at the left edge and the amount right-aligned with negatives in parentheses. Choosing Date shows a date style selector on the toolbar: Short Date (`dd-mm-yy`), Medium Date, Long Date (`dddd, dd mmmm yyyy`), ISO Date (`yyyy-mm-dd`), Day/Month/Year (`dd/mm/yyyy`), and Month and Year (`mmmm yyyy`).
-- System, light and dark themes, chosen from the toolbar or the View menu and remembered across launches.
+- System, light and dark themes, plus **Dark with Light Cells** (dark window chrome around a light sheet), chosen from the toolbar or the View menu and remembered across launches.
 - The window title follows the name of the open table.
 - Over 100 of the functions you already know, from `SUM` and `IF` to `XLOOKUP`.
 - Wrap text inside cells, with rows growing to fit their wrapped lines. Resizing a column refits wrapped rows. `Shift+Enter` adds a line break inside the cell. At the start of a line, `- ` turns into a bullet, and `1. ` starts a numbered list. Pressing `Shift+Enter` on a bullet or numbered line adds the next bullet or number (`2. `, `3. ` and so on). Return commits the cell.

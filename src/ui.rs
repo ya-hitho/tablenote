@@ -26,8 +26,12 @@ pub const ENTRY_W: f32 = SIDEBAR_W - 2.0 * LIST_PAD;
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
     // Presses in the toolbar leave the keyboard with the grid.
     cx.keyboard_focus_only();
-    let dark = app.theme.is_dark(cx.system_dark());
+    let system_dark = cx.system_dark();
+    let dark = app.theme.chrome_dark(system_dark);
     let t = theme(dark);
+    // In Dark with Light Cells the window chrome stays dark while the sheet keeps the light
+    // palette, so cell fills, ink, gridlines and headers all match a light table.
+    let cells = theme(app.theme.sheet_dark(system_dark));
     let mut kit = Kit::neutral(dark);
     kit.c.bg_accent = t.accent;
     kit.metrics.menu = Some(MenuMetrics {
@@ -48,7 +52,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
         .fill(t.bg)
         .child(toolbar(app, &t, if app.sidebar { 0.0 } else { lights }))
         .child(formula_bar(app, &t, hair))
-        .child(grid::view(app, &t, &kit, hair));
+        .child(grid::view(app, &cells, &kit, hair));
     let mut root = row()
         .w_full()
         .h_full()
@@ -78,7 +82,7 @@ pub fn view(app: &App, cx: &mut Cx<App>) -> El {
             Popover::Storage => storage_panel(app, &t, hair),
             #[cfg(unix)]
             Popover::Agents => agents(app, &t, hair),
-            Popover::TextColor | Popover::Fill => palette(app, &t, p),
+            Popover::TextColor | Popover::Fill => palette(app, &t, &cells, p),
         });
         #[cfg(not(target_arch = "wasm32"))]
         if p == Popover::Storage
@@ -1103,6 +1107,9 @@ fn toolbar(app: &App, t: &Theme, lights: f32) -> El {
                         crate::theme::ThemeMode::System => (&icons::CONTRAST, "Theme: System"),
                         crate::theme::ThemeMode::Light => (&icons::SUN, "Theme: Light"),
                         crate::theme::ThemeMode::Dark => (&icons::MOON, "Theme: Dark"),
+                        crate::theme::ThemeMode::DarkLight => {
+                            (&icons::MOON, "Theme: Dark with Light Cells")
+                        }
                     };
                     icon_button(t, "theme", label, icon, false)
                         .on_press(|s: &mut App, tx: &mut Tx| {
@@ -1686,20 +1693,21 @@ fn chosen(app: &App, p: Popover) -> Option<Tint> {
     }
 }
 
-fn palette(app: &App, t: &Theme, p: Popover) -> El {
+fn palette(app: &App, t: &Theme, cells: &Theme, p: Popover) -> El {
     let fill = p == Popover::Fill;
     let now = chosen(app, p);
     let dot = |tint: Option<Tint>| {
+        // Swatches show how the colour looks on the sheet's cells, not on the window chrome.
         let (name, face, ink) = match tint {
             None => {
                 let name = if fill { "No Fill" } else { "Default" };
-                (name.to_string(), t.bg, t.text)
+                (name.to_string(), cells.bg, cells.text)
             }
-            Some(c) => (c.name(), if fill { t.fill(c) } else { t.bg }, t.ink(c)),
+            Some(c) => (c.name(), if fill { cells.fill(c) } else { cells.bg }, cells.ink(c)),
         };
         let mark = match (now == tint, fill) {
             (true, true) => icon(&icons::CHECK, 14.0).color(ink),
-            (false, true) if tint.is_none() => icon(&icons::CLOSE, 14.0).color(t.faint),
+            (false, true) if tint.is_none() => icon(&icons::CLOSE, 14.0).color(cells.faint),
             (_, true) => el(),
             (_, false) => text("A").font(font(14.0, 600.0)).color(ink),
         };
