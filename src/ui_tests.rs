@@ -2019,6 +2019,60 @@ fn export_pdf_asks_for_a_path_and_writes_the_pdf() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+fn export_directory_xlsx_writes_pinned_first_and_only_the_selected_directory() {
+    use crate::engine::Sheet;
+    use calamine::{Reader, Xlsx, open_workbook};
+
+    let mut w = Window::blank();
+    let dir = std::env::temp_dir().join(format!(
+        "tablenote-directory-xlsx-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let label = dir.file_name().unwrap().to_string_lossy().into_owned();
+    w.rt.update(|app, tx| {
+        app.add_directory(dir.clone(), tx);
+        assert!(app.select_directory(Some(dir.clone()), tx));
+        app.docs[0].title = "Budget".into();
+        app.docs[0].sheet.enter(Pos::new(0, 0), "Item");
+        let mut notes = Sheet::default();
+        notes.enter(Pos::new(0, 0), "Note");
+        let notes_id = app.add_doc_in("Notes", notes, Some(dir.clone()));
+        if let Some(doc) = app.docs.iter_mut().find(|d| d.id == notes_id) {
+            doc.pinned = true;
+        }
+        let mut outside = Sheet::default();
+        outside.enter(Pos::new(0, 0), "Elsewhere");
+        app.add_doc_in("Outside", outside, None);
+        assert!(app.command("export-directory-xlsx", tx));
+    });
+    w.frames(2);
+    let (kind, options) = w.rt.file_dialog().expect("the save dialog appears");
+    assert_eq!(kind, rune::FileDialogKind::Save);
+    assert_eq!(options.title, "Export Directory as XLSX");
+    assert_eq!(
+        options.file_name.as_deref(),
+        Some(format!("{label}.xlsx").as_str())
+    );
+    assert_eq!(options.filters, vec![("Excel Workbook".into(), vec!["xlsx".into()])]);
+    let path = dir.join("directory.xlsx");
+    w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+    w.frames(4);
+    let bytes = std::fs::read(&path).expect("the workbook is written");
+    assert!(bytes.starts_with(b"PK"));
+
+    let save = dir.join("copy.xlsx");
+    std::fs::write(&save, &bytes).unwrap();
+    let mut book: Xlsx<_> = open_workbook::<Xlsx<_>, _>(&save).unwrap();
+    assert_eq!(book.sheet_names(), ["Notes", "Budget"]);
+    let budget = book.worksheet_range("Budget").unwrap();
+    assert_eq!(budget.get_value((0, 0)), Some(&calamine::Data::String("Item".into())));
+    assert!(book.worksheet_range("Outside").is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 fn import_spreadsheet_dialog_accepts_workbook_formats_and_csv() {
     let mut w = Window::blank();
     let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/workbook.xlsx");
@@ -2531,6 +2585,105 @@ mod agent {
         let error = immediate.lock().unwrap().take().unwrap().unwrap_err();
         assert!(error.contains("empty"), "{error}");
         assert!(empty.rt.file_dialog().is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_agent_exports_the_selected_directory_as_xlsx() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{mpsc, Arc};
+        use std::time::Duration;
+
+        assert!(
+            crate::agent::tools()
+                .iter()
+                .any(|tool| tool["name"] == "export_directory_xlsx")
+        );
+        let mut w = Window::blank();
+        let dir = std::env::temp_dir().join(format!(
+            "tablenote-agent-xlsx-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("directory.xlsx");
+        let table = w.rt.state.doc().id.clone();
+        w.agent(
+            "write_cells",
+            json!({"table": table, "start": "A1", "rows": [["Item", "Cost"], ["Tea", "12000"]]}),
+        )
+        .unwrap();
+
+        let (send, recv) = mpsc::channel();
+        let waiting = Arc::new(AtomicBool::new(false));
+        let waiting_in = Arc::clone(&waiting);
+        w.rt.update(move |app, tx| {
+            let later = send.clone();
+            if let Some(reply) = crate::agent::call_or_wait(
+                app,
+                "export_directory_xlsx",
+                json!({}),
+                tx,
+                later,
+                &waiting_in,
+            ) {
+                send.send(reply).ok();
+            }
+        });
+        w.frames(2);
+        assert!(waiting.load(Ordering::Acquire));
+        let (kind, options) = w.rt.file_dialog().expect("the save dialog opens");
+        assert_eq!(kind, rune::FileDialogKind::Save);
+        assert_eq!(options.title, "Export Directory as XLSX");
+        assert_eq!(options.file_name.as_deref(), Some("Local Default.xlsx"));
+        w.rt.resolve_file_dialog(Some(path.clone())).unwrap();
+        w.frames(4);
+        let reply = recv.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        assert_eq!(reply["path"], json!(path.to_string_lossy()));
+        assert!(std::fs::read(&path).unwrap().starts_with(b"PK"));
+
+        // Cancelling reports it plainly.
+        let (send, recv) = mpsc::channel();
+        let waiting = Arc::new(AtomicBool::new(false));
+        let waiting_in = Arc::clone(&waiting);
+        w.rt.update(move |app, tx| {
+            let later = send.clone();
+            if let Some(reply) = crate::agent::call_or_wait(
+                app,
+                "export_directory_xlsx",
+                json!({}),
+                tx,
+                later,
+                &waiting_in,
+            ) {
+                send.send(reply).ok();
+            }
+        });
+        w.frames(2);
+        assert!(w.rt.file_dialog().is_some());
+        w.rt.resolve_file_dialog(None).unwrap();
+        w.frames(2);
+        let reply = recv.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(reply.unwrap_err(), "Export cancelled");
+
+        // Bad arguments are refused before the dialog.
+        let (send, _recv) = mpsc::channel();
+        let waiting = Arc::new(AtomicBool::new(false));
+        let waiting_in = Arc::clone(&waiting);
+        let immediate = Arc::new(std::sync::Mutex::new(None));
+        let slot = Arc::clone(&immediate);
+        w.rt.update(|app, tx| {
+            *slot.lock().unwrap() = crate::agent::call_or_wait(
+                app,
+                "export_directory_xlsx",
+                json!({"unexpected": true}),
+                tx,
+                send.clone(),
+                &waiting_in,
+            );
+        });
+        assert!(immediate.lock().unwrap().take().unwrap().is_err());
+        assert!(!waiting.load(Ordering::Acquire));
+        assert!(w.rt.file_dialog().is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 

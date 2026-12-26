@@ -280,7 +280,7 @@ fn layout(sheet: &Sheet, calc: &Calc, cols: u32, rows: u32) -> Vec<Page> {
 }
 
 /// A row's height before zoom: its chosen height, or what its wrapped text needs.
-fn row_height(sheet: &Sheet, calc: &Calc, row: u32) -> f32 {
+pub(crate) fn row_height(sheet: &Sheet, calc: &Calc, row: u32) -> f32 {
     if let Some(h) = sheet.heights().get(&row) {
         return *h;
     }

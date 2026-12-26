@@ -1,6 +1,7 @@
 //! What a local agent can do to the tables. Each call is one step a person can undo.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
@@ -37,7 +38,9 @@ pub fn instructions() -> String {
          inside its cell; there are no charts or formulas that read other tables. Use \
          merge_cells and unmerge_cells for merged areas, and format_cells with wrap for wrapped \
          text. export_pdf opens the save dialog for the person to choose where to save a PDF. \
-         import_xlsx adds a new table for every worksheet of a spreadsheet workbook. Functions: {}.",
+         export_directory_xlsx saves every table in the selected directory as worksheets of one \
+         Excel workbook. import_xlsx adds a new table for every worksheet of a spreadsheet \
+         workbook. Functions: {}.",
         names.join(", ")
     )
 }
@@ -238,6 +241,15 @@ pub fn tools() -> Vec<Json> {
             }),
         ),
         tool(
+            "export_directory_xlsx",
+            "Export every table in the selected directory as worksheets in one XLSX workbook, \
+             pinned tables first. Opens a save dialog so the person chooses where to save it. \
+             Returns the saved path, or \"Export cancelled\" when the person cancels.",
+            false,
+            &[],
+            json!({}),
+        ),
+        tool(
             "import_xlsx",
             "Import every worksheet from an absolute local spreadsheet path (.xlsx, .xlsm, \
              .xlsb, .xls or .ods) into new tables. Returns table IDs in sheet order and any \
@@ -358,6 +370,10 @@ struct Export {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ExportDirectory {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ImportXlsx {
     path: String,
 }
@@ -381,6 +397,10 @@ pub fn call(app: &mut App, tool: &str, args: Json, tx: &mut Tx) -> Reply {
         "export_pdf" => {
             Err("export_pdf asks the person where to save, so it runs asynchronously.".into())
         }
+        "export_directory_xlsx" => Err(
+            "export_directory_xlsx asks the person where to save, so it runs asynchronously."
+                .into(),
+        ),
         "import_xlsx" => import_xlsx(app, from(args)?, tx),
         _ => Err(format!("There is no tool named {tool}.")),
     }
@@ -396,32 +416,49 @@ pub fn call_or_wait(
     later: Sender<Reply>,
     deferred: &AtomicBool,
 ) -> Option<Reply> {
-    if tool != "export_pdf" {
-        return Some(call(app, tool, args, tx));
-    }
-    let a: Export = match from(args) {
-        Ok(a) => a,
-        Err(e) => return Some(Err(e)),
+    let respond = move |outcome: Result<Option<PathBuf>, String>| match outcome {
+        Ok(Some(path)) => Ok(json!({"path": path.to_string_lossy()})),
+        Ok(None) => Err("Export cancelled".into()),
+        Err(e) => Err(e),
     };
-    let i = match find(app, &a.table) {
-        Ok(i) => i,
-        Err(e) => return Some(Err(e)),
-    };
-    let sheet = app.docs[i].sheet.clone();
-    if sheet.used() == (0, 0) {
-        return Some(Err("This table is empty.".into()));
+    match tool {
+        "export_pdf" => {
+            let a: Export = match from(args) {
+                Ok(a) => a,
+                Err(e) => return Some(Err(e)),
+            };
+            let i = match find(app, &a.table) {
+                Ok(i) => i,
+                Err(e) => return Some(Err(e)),
+            };
+            let sheet = app.docs[i].sheet.clone();
+            if sheet.used() == (0, 0) {
+                return Some(Err("This table is empty.".into()));
+            }
+            let title = app.docs[i].title.clone();
+            deferred.store(true, Ordering::Release);
+            crate::pdf::export_dialog(tx, sheet, title, move |_tx, outcome| {
+                later.send(respond(outcome)).ok();
+            });
+            None
+        }
+        "export_directory_xlsx" => {
+            if let Err(e) = from::<ExportDirectory>(args) {
+                return Some(Err(e));
+            }
+            let tables = crate::xlsx::tables(app);
+            if tables.is_empty() {
+                return Some(Err("This directory has no tables.".into()));
+            }
+            let directory = app.active_directory_label();
+            deferred.store(true, Ordering::Release);
+            crate::xlsx::export_dialog(tx, tables, directory, move |_tx, outcome| {
+                later.send(respond(outcome)).ok();
+            });
+            None
+        }
+        _ => Some(call(app, tool, args, tx)),
     }
-    let title = app.docs[i].title.clone();
-    deferred.store(true, Ordering::Release);
-    crate::pdf::export_dialog(tx, sheet, title, move |_tx, outcome| {
-        let reply = match outcome {
-            Ok(Some(path)) => Ok(json!({"path": path.to_string_lossy()})),
-            Ok(None) => Err("Export cancelled".into()),
-            Err(e) => Err(e),
-        };
-        later.send(reply).ok();
-    });
-    None
 }
 
 fn from<T: DeserializeOwned>(args: Json) -> Result<T, String> {

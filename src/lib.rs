@@ -18,6 +18,8 @@ mod mcp;
 mod money;
 #[cfg(not(target_arch = "wasm32"))]
 mod pdf;
+#[cfg(not(target_arch = "wasm32"))]
+mod xlsx;
 mod samples;
 mod store;
 mod swipe;
@@ -96,6 +98,11 @@ fn menus() -> Vec<MenuItem<App>> {
         item!("File", "New Table", "new", "cmd+n"),
         item!("File", "Import Spreadsheet…", "import", "cmd+o"),
         item!("File", "Export PDF…", "export-pdf"),
+        item!(
+            "File",
+            "Export Directory as XLSX…",
+            "export-directory-xlsx"
+        ),
         item!("File", "Export CSV…", "export", "cmd+shift+e"),
         MenuItem::separator().menu("File"),
         item!("File", "Add Local Directory…", "folder"),

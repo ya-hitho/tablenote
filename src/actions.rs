@@ -309,6 +309,8 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             "export-pdf" => self.export_pdf(tx),
             #[cfg(not(target_arch = "wasm32"))]
+            "export-directory-xlsx" => self.export_directory_xlsx(tx),
+            #[cfg(not(target_arch = "wasm32"))]
             "folder" => self.pick_place(id, tx),
             "duplicate" => {
                 let id = self.doc().id.clone();
@@ -771,6 +773,17 @@ impl App {
             }
         });
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn export_directory_xlsx(&mut self, tx: &mut Tx) {
+        let tables = crate::xlsx::tables(self);
+        let directory = self.active_directory_label();
+        crate::xlsx::export_dialog(tx, tables, directory, |tx, result| {
+            if let Err(e) = result {
+                tx.announce(e, rune::LiveRegion::Assertive);
+            }
+        });
+    }
 }
 
 fn directory_value(target: &Option<std::path::PathBuf>) -> String {
@@ -1091,7 +1104,11 @@ pub fn more_menu(app: &App) -> PopupMenu {
     let m = m
         .item(PopupItem::new("import", "Import Spreadsheet…"))
         .item(PopupItem::new("export", "Export CSV…"))
-        .item(PopupItem::new("export-pdf", "Export PDF…"));
+        .item(PopupItem::new("export-pdf", "Export PDF…"))
+        .item(PopupItem::new(
+            "export-directory-xlsx",
+            "Export Directory as XLSX…",
+        ));
     let id = &app.doc().id;
     m.item(PopupItem::new("copy-csv", "Copy Table as CSV"))
         .separator()

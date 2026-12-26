@@ -191,7 +191,7 @@ fn forward(name: &str, args: &Value) -> Result<Value, String> {
         Ok(stream) => stream,
         Err(_) => launch(&path).map_err(lost)?,
     };
-    if name == "export_pdf" {
+    if matches!(name, "export_pdf" | "export_directory_xlsx") {
         // The person may take as long as they need in the save dialog.
         stream.set_read_timeout(None).map_err(lost)?;
     } else {

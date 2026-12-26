@@ -17,9 +17,13 @@ serde_json = { version = "1", features = ["preserve_order"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 calamine = "0.40.0"
 rune = { git = "https://github.com/anomalyco/rune", rev = "22b484a2f18bfcabee83166f44f3e084381db019", features = ["native-file-dialog"] }
+rust_xlsxwriter = "0.107.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
+
+[dev-dependencies]
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [profile.dev]
 # No debug info in our own code keeps test and check builds small and quick.

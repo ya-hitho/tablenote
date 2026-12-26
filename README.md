@@ -15,7 +15,7 @@ tablenote is a minimal, native spreadsheet app for Linux, ported from [Tables](h
 - View zoom from 50% to 400% in 5% steps with `Ctrl+=`, `Ctrl+-` and `Ctrl+0`. Zoom scales cells only; the column and row headers keep their size.
 - Sorting, filling, and undo.
 - Copy Values from the cell context menu or `Ctrl+Shift+C` copies selected cells as raw, unformatted values and formula results in tab-separated text. Regular Copy keeps formatted display text and tablenote cell formatting for pasting.
-- CSV import and export, and workbook import for `.xlsx`, `.xlsm`, `.xlsb`, `.xls` and `.ods` files with one table per worksheet.
+- CSV import and export, workbook import for `.xlsx`, `.xlsm`, `.xlsb`, `.xls` and `.ods` files with one table per worksheet, and **Export Directory as XLSX…** to save every table in the selected directory as worksheets in one Excel workbook.
 - PDF export from the File menu or the More menu. The page size follows the table's content. Each page uses white paper with cell styles, wrapped and merged cells, and light gridlines. Tall tables split between rows and repeat the frozen rows on every page. Wide tables scale down to fit the 20 inch page width limit. The save dialog lets you choose the file name and location.
 - Multiple directories at once: keep tables in the local default, any number of local folders or mounted cloud drives such as Dropbox, Nextcloud, ownCloud, Google Drive, pCloudDrive or Proton Drive, and any rclone remote configured on Linux (Google Drive, OneDrive, Dropbox, SFTP, S3 and others). Selecting a directory from the storage menu shows only that directory's tables and sets where new tables go. Each table belongs to one directory. In the directory list, hovering an added local directory or remote shows a small remove icon; removing it forgets the directory and its tables in tablenote without deleting the directory or its files. Hovering **Add Remote Directory** opens the configured rclone remotes in a list to the right.
 - Move or copy any table to another directory from its list context menu or the More menu. Moving the open table follows it to the new directory; copying creates a separate table there. Tables in other directories stay hidden until that directory is selected.
@@ -31,6 +31,12 @@ Use **File → Import Spreadsheet…** or `Ctrl+O` to pick an `.xlsx`, `.xlsm`, 
 For a workbook, every worksheet, including hidden worksheets, becomes its own new table named after the worksheet tab. The tables are saved in the currently selected directory, the first worksheet opens, the first row stays in view as the table header, and the original workbook is left unchanged.
 
 Supported formulas import as live formulas and recalculate in tablenote. Unsupported formulas, including cross-sheet references, import the cached result saved in the workbook when present, otherwise the formula stays as plain text, and a warning reports how many cells were replaced or kept as text. In `.ods` files, same-sheet OpenFormula references such as `[.B2:.B3]` are converted to `B2:B3`; cross-sheet references are kept as text or cached values. Values, dates and booleans import from every format. Basic cell formatting such as bold, italic, alignment and percent formats imports from `.xlsx` and `.xlsm` only; `.xlsb`, `.xls` and `.ods` import values, dates, booleans and formulas without cell styling. Merged cells, column widths, row heights, charts, and conditional formatting are not imported. Workbooks with populated cells beyond 100,000 rows or 702 columns are rejected.
+
+## Exporting a directory to Excel
+
+Use **File → Export Directory as XLSX…** or **Export Directory as XLSX…** in the More menu to save every table in the selected directory as one `.xlsx` workbook. Each table becomes a worksheet named after its title, in sidebar order with pinned tables first. Duplicate or invalid worksheet names are adjusted, and tables already in Recently Deleted are left out.
+
+Values, formulas, currency, accounting, percent and date formats, text styles, colors, wrapped text, merged cells, frozen rows and columns, column widths and row heights carry into the workbook. SPARK formulas export their drawn result as text because Excel has no SPARK function. The `export_directory_xlsx` MCP tool exports the selected directory the same way through the save dialog and returns the saved path or `Export cancelled`.
 
 <p align="center">
 <picture>
@@ -102,7 +108,7 @@ Or put this under `mcp.servers` in `opencode.json`:
 }
 ```
 
-Then ask for something like "Make a table comparing these three quotes". tablenote opens by itself if it is closed. The MCP `get_selection` tool returns the active cell, selected range and active cell's value in the table on screen. The MCP `export_pdf` tool exports a table as a PDF and always opens the save dialog so you choose where to save it. The MCP `import_xlsx` tool accepts an absolute local path to an `.xlsx`, `.xlsm`, `.xlsb`, `.xls` or `.ods` file, adds a new table for each worksheet in the selected directory, and returns the new table IDs and any formula warning.
+Then ask for something like "Make a table comparing these three quotes". tablenote opens by itself if it is closed. The MCP `get_selection` tool returns the active cell, selected range and active cell's value in the table on screen. The MCP `export_pdf` tool exports a table as a PDF and always opens the save dialog so you choose where to save it. The MCP `export_directory_xlsx` tool exports every table in the selected directory as worksheets in one XLSX workbook. The MCP `import_xlsx` tool accepts an absolute local path to an `.xlsx`, `.xlsm`, `.xlsb`, `.xls` or `.ods` file, adds a new table for each worksheet in the selected directory, and returns the new table IDs and any formula warning.
 
 ## Credits
 
@@ -110,7 +116,7 @@ Then ask for something like "Make a table comparing these three quotes". tableno
 - [LenonCalsavara](https://github.com/LenonCalsavara) made [tables-linux](https://github.com/LenonCalsavara/tables-linux), whose XLSX importer in `src/excel.rs` is adapted here for workbook import.
 - [Anomaly](https://github.com/anomalyco) made [Rune](https://github.com/anomalyco/rune), the native UI framework tablenote is built with.
 - [Tailwind CSS](https://tailwindcss.com) provides the default colour palette used for cell colours.
-- [calamine](https://github.com/tafia/calamine) reads spreadsheet workbooks in Rust.
+- [calamine](https://github.com/tafia/calamine) reads spreadsheet workbooks in Rust, and [rust_xlsxwriter](https://github.com/jmcnamara/rust_xlsxwriter) writes Excel workbooks.
 - tablenote also uses [Rust](https://www.rust-lang.org), [serde](https://serde.rs) and [rclone](https://rclone.org).
 
 ## AI development disclaimer
