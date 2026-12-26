@@ -209,16 +209,13 @@ impl App {
             Key::Enter | Key::Tab if !options.is_empty() && !ev.mods.shift => {
                 self.complete(options[pick], tx)
             }
-            Key::Enter if ev.mods.shift && place == Some(Place::Cell) => return false,
-            Key::Enter
-                if place == Some(Place::Cell)
-                    && !ev.mods.cmd
-                    && !ev.mods.ctrl
-                    && !ev.mods.alt =>
-            {
-                if self.enter_list(tx) {
+            Key::Enter if ev.mods.shift && place == Some(Place::Cell) => {
+                if self.newline_in_list() {
                     return true;
                 }
+                return false;
+            }
+            Key::Enter if place == Some(Place::Cell) => {
                 self.commit(tx);
                 self.next_row(false, tx);
             }
@@ -289,39 +286,43 @@ impl App {
         true
     }
 
-    /// Continues a bullet or numbered list on Return, or ends it and commits from an empty item.
-    fn enter_list(&mut self, tx: &mut Tx) -> bool {
+    /// The list marker on the caret's line and its span, when the caret can continue it.
+    fn list_at_caret(&self) -> Option<(usize, usize, ListMarker, usize)> {
         let (a, b) = self.input.range();
         if a != b {
-            return false;
+            return None;
         }
-        let caret = a;
         let text = &self.input.text;
         if text.starts_with('=') {
-            return false;
+            return None;
         }
-        let start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
-        let end = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
-        let Some(marker) = ListMarker::parse(&text[start..end]) else {
+        let start = text[..a].rfind('\n').map_or(0, |i| i + 1);
+        let end = text[a..].find('\n').map_or(text.len(), |i| a + i);
+        let marker = ListMarker::parse(&text[start..end])?;
+        let content = start + marker.content_start;
+        if a < content {
+            return None;
+        }
+        Some((start, end, marker, content))
+    }
+
+    /// Shift+Enter breaks a list item into the next bullet or number.
+    fn newline_in_list(&mut self) -> bool {
+        let Some((start, end, marker, content)) = self.list_at_caret() else {
             return false;
         };
-        let content = start + marker.content_start;
-        if caret < content {
-            return false;
-        }
         if content == end {
-            let from = if start > 0 && end == text.len() {
-                start - 1
-            } else {
-                start
-            };
-            self.input.set_selection(from, end);
+            let bare_number = !self.input.text[start..end].ends_with([' ', '\t']);
+            if bare_number {
+                let next = marker.next(&self.input.text[start..start + marker.indent]);
+                self.input.insert(&format!(" {next}"));
+                return true;
+            }
+            self.input.set_selection(start, end);
             self.input.insert("");
-            self.commit(tx);
-            self.next_row(false, tx);
             return true;
         }
-        let next = marker.next(&text[start..start + marker.indent]);
+        let next = marker.next(&self.input.text[start..start + marker.indent]);
         self.input.insert(&next);
         true
     }
@@ -385,7 +386,7 @@ impl ListMarker {
             let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
             (ListKind::Number(rest[..digits].parse().ok()?), digits + 1, rest[digits..].strip_prefix('.')?)
         };
-        if !after.starts_with([' ', '\t']) {
+        if !after.is_empty() && !after.starts_with([' ', '\t']) {
             return None;
         }
         let spaces = after

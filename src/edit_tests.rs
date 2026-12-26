@@ -75,18 +75,41 @@ fn shift_enter_adds_a_line_break_and_wraps_the_cell() {
 }
 
 #[test]
-fn shift_enter_inside_a_bullet_adds_a_plain_line() {
+fn shift_enter_inside_a_bullet_adds_the_next_bullet() {
     let mut w = Window::blank();
     w.keys("- one");
     w.shift_enter();
-    w.keys("more\n");
-    assert_eq!(w.input("A1"), "• one\nmore");
+    w.keys("two\n");
+    assert_eq!(w.input("A1"), "• one\n• two");
 }
 
 #[test]
-fn dash_and_space_start_a_bullet_and_return_continues_it() {
+fn shift_enter_continues_numbering() {
     let mut w = Window::blank();
-    w.keys("- milk\nbread\n\n");
+    w.keys("1. first");
+    w.shift_enter();
+    w.keys("second");
+    w.shift_enter();
+    w.keys("third\n");
+    assert_eq!(w.input("A1"), "1. first\n2. second\n3. third");
+}
+
+#[test]
+fn shift_enter_on_an_empty_item_ends_the_list() {
+    let mut w = Window::blank();
+    w.keys("- one");
+    w.shift_enter();
+    w.shift_enter();
+    w.keys("after\n");
+    assert_eq!(w.input("A1"), "• one\nafter");
+}
+
+#[test]
+fn dash_and_space_start_a_bullet_and_shift_enter_continues_it() {
+    let mut w = Window::blank();
+    w.keys("- milk");
+    w.shift_enter();
+    w.keys("bread\n");
     assert_eq!(w.input("A1"), "• milk\n• bread");
     assert!(w.rt.state.sheet().style(pos("A1")).wrap);
 }
@@ -99,9 +122,29 @@ fn a_dash_before_digits_stays_text() {
 }
 
 #[test]
-fn numbered_items_increment_on_return() {
+fn numbered_items_increment_on_shift_enter() {
     let mut w = Window::blank();
-    w.keys("1. first\nsecond\nthird\n\n");
+    w.keys("1. first");
+    w.shift_enter();
+    w.keys("second");
+    w.shift_enter();
+    w.keys("third\n");
     assert_eq!(w.input("A1"), "1. first\n2. second\n3. third");
     assert!(w.rt.state.sheet().style(pos("A1")).wrap);
+}
+
+#[test]
+fn return_commits_a_list_item_without_adding_another() {
+    let mut w = Window::blank();
+    w.keys("1. only\n");
+    assert_eq!(w.input("A1"), "1. only");
+}
+
+#[test]
+fn shift_enter_after_a_bare_number_starts_numbering() {
+    let mut w = Window::blank();
+    w.keys("1.");
+    w.shift_enter();
+    w.keys("second\n");
+    assert_eq!(w.input("A1"), "1. \n2. second");
 }
