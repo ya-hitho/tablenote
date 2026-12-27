@@ -819,6 +819,34 @@ fn footer_directory_label_does_not_overlap_recently_deleted() {
 }
 
 #[test]
+fn trouble_in_another_folder_is_shown_under_the_selected_place() {
+    let mut w = Window::open();
+    let other = PathBuf::from("/tmp/Desa Kampung Baru/Tables");
+    w.rt.update(|app, tx| {
+        app.add_directory(other.clone(), tx);
+        let folder = app
+            .link
+            .folders
+            .iter_mut()
+            .find(|f| f.path == other)
+            .unwrap();
+        folder.trouble = Some("Folder not found".into());
+        assert_eq!(
+            app.storage_trouble().as_deref(),
+            Some("Folder not found: Desa Kampung Baru")
+        );
+    });
+    w.frames(2);
+    let label = w.rt.presented("storage-label").unwrap().0;
+    let trouble = w.rt.presented("storage-trouble").unwrap().0;
+    assert!(trouble[2] > 0.0, "warning must not be squeezed out");
+    assert!(
+        trouble[1] >= label[1] + label[3],
+        "warning {trouble:?} sits under the place {label:?}"
+    );
+}
+
+#[test]
 fn hovered_directory_rows_in_the_list_offer_a_remove_button() {
     let mut w = Window::open();
     assert!(w.rt.find("remove-directory").is_none());

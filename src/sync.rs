@@ -1325,6 +1325,7 @@ impl App {
             store::save_ids(&mut self.prefs, &self.docs);
             tx.instant();
         }
+        let mut redraw = false;
         if let Some(folder) = self.link.folders.iter_mut().find(|f| f.path == work.dir) {
             folder.synced = work.synced;
             for (id, hash) in &done {
@@ -1333,10 +1334,14 @@ impl App {
                     None => folder.synced.remove(id),
                 };
             }
+            redraw = folder.trouble != work.trouble;
             folder.trouble = work.trouble;
         }
         self.persist_links();
         self.tables_saved();
+        if redraw {
+            tx.instant();
+        }
         let all = done.len() == total;
         (done, all)
     }
@@ -1363,7 +1368,8 @@ impl App {
         }
     }
 
-    /// Why the active folder, another folder, or adding a folder had trouble.
+    /// Why the active folder, another folder, or adding a folder had trouble. Trouble in another
+    /// folder names that folder, so it isn't mistaken for the active one.
     pub fn storage_trouble(&self) -> Option<String> {
         if let Some(notice) = &self.link.notice {
             return Some(notice.clone());
@@ -1374,10 +1380,17 @@ impl App {
         {
             return Some(trouble.clone());
         }
-        self.link
-            .folders
-            .iter()
-            .find_map(|folder| folder.trouble.clone())
+        let mut others = self.link.folders.iter().filter_map(|folder| {
+            folder
+                .trouble
+                .as_ref()
+                .map(|trouble| format!("{trouble}: {}", self.folder_label(&folder.path)))
+        });
+        let first = others.next()?;
+        Some(match others.count() {
+            0 => first,
+            more => format!("{first} (+{more})"),
+        })
     }
 
     pub fn place_menu(&self) -> PopupMenu {
@@ -1742,6 +1755,35 @@ mod tests {
         }
         a.sync();
         assert_eq!((a.app.docs.len(), shared.files().len()), (4, 4));
+    }
+
+    #[test]
+    fn trouble_in_another_folder_names_that_folder() {
+        let one = Shared::new("trouble-one");
+        let two = Shared::new("trouble-two");
+        let three = Shared::new("trouble-three");
+        let mut a = Mac::joined(&one);
+        a.add_dir(&two.0);
+        a.add_dir(&three.0);
+        a.sync();
+        assert_eq!(a.trouble(), None);
+
+        let away = |dir: &Path| dir.with_extension("away");
+        std::fs::rename(&two.0, away(&two.0)).unwrap();
+        std::fs::rename(&three.0, away(&three.0)).unwrap();
+        a.sync();
+        let first = place(&two.0);
+        let expected = format!("Folder not found: {first} (+1)");
+        assert_eq!(a.trouble().as_deref(), Some(expected.as_str()));
+
+        // The active folder's own trouble stays short, beside its own name in the footer.
+        assert!(a.app.select_directory(Some(two.0.clone()), &mut a.tx));
+        assert_eq!(a.trouble().as_deref(), Some("Folder not found"));
+
+        std::fs::rename(away(&two.0), &two.0).unwrap();
+        std::fs::rename(away(&three.0), &three.0).unwrap();
+        a.sync();
+        assert_eq!(a.trouble(), None);
     }
 
     #[test]

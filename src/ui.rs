@@ -440,15 +440,47 @@ fn storage(app: &App, t: &Theme) -> El {
     } else {
         &icons::LAPTOP
     };
-    let mut line = footer_button(t, "storage", "Directories", glyph, place, t.muted);
-    if let Some(trouble) = app.storage_trouble() {
+    let trouble = app.storage_trouble();
+    let mut line = row()
+        .key("storage")
+        .role("button")
+        .label("Directories")
+        .focusable(true)
+        .min_h(30.0)
+        .px(10.0)
+        .py(2.0)
+        .gap(6.0)
+        .items_center()
+        .radius(8.0)
+        .hover(t.hover)
+        .child(icon(glyph, 15.0).color(t.muted).shrink_by(0.0));
+    if let Some(trouble) = trouble {
         line = line.help(trouble.clone()).child(
-            text(trouble.clone())
-                .font(font(12.0, 400.0))
-                .color(t.danger)
-                .truncate()
+            col()
                 .grow(1.0)
-                .min_w(0.0),
+                .min_w(0.0)
+                .child(
+                    text(place)
+                        .key("storage-label")
+                        .font(font(12.0, 400.0))
+                        .color(t.muted)
+                        .truncate(),
+                )
+                .child(
+                    text(trouble)
+                        .key("storage-trouble")
+                        .font(font(12.0, 400.0))
+                        .color(t.danger)
+                        .truncate(),
+                ),
+        );
+    } else {
+        line = line.child(
+            text(place)
+                .key("storage-label")
+                .font(font(12.0, 400.0))
+                .color(t.muted)
+                .truncate(),
         );
     }
     line.on_press(|s: &mut App| {
